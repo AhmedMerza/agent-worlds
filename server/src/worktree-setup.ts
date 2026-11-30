@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 export type SetupOptions = { enabled?: boolean; command?: string; timeoutSeconds?: number };
 export type SetupJob = { repo: string; dir: string; name: string; task: string; agent: string; parent?: string | null; options: SetupOptions };
-export type SetupStatus = { state: 'running' | 'ready' | 'error'; message: string };
+// `error` is read-only compatibility for terminals stopped by older setup runners.
+export type SetupStatus = { state: 'running' | 'ready' | 'warning' | 'error'; message: string };
 export const SETUP_TIMEOUT_SECONDS = 600;
 
 export function setupOptions(raw: unknown): Record<string, SetupOptions> {
@@ -72,10 +73,11 @@ export async function runSetup(job: SetupJob, statusFile: string): Promise<boole
     for (const signal of signals) process.once(signal, stop);
     const cleanup = () => { clearTimeout(timer); for (const signal of signals) process.removeListener(signal, stop); };
     const timer = setTimeout(() => { timedOut = true; stop(); }, Math.max(1, deadline - Date.now()));
-    child.once('error', (error) => { cleanup(); fail(error); });
+    child.once('error', (error) => { cleanup(); fail(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? `${file} not found on PATH; skipped ${label}` : error.message)); });
     child.once('exit', (code, signal) => {
       cleanup();
       if (timedOut || Date.now() >= deadline) fail(new Error(`timed out after ${limit / 1000}s`));
+      else if (code === 127) fail(new Error(`Command not found on PATH; skipped ${label}`));
       else if (code !== 0) fail(new Error(`${label} exited ${code ?? signal}`));
       else ok();
     });
@@ -91,7 +93,7 @@ export async function runSetup(job: SetupJob, statusFile: string): Promise<boole
     report('ready', 'Worktree ready. Starting agent…');
     return true;
   } catch (e) {
-    report('error', `Worktree setup failed: ${(e as Error).message}. Agent was not started. Check the terminal and repo setup settings, then start a new session.`);
+    report('warning', `Worktree setup warning: ${(e as Error).message}. Starting agent anyway; check the terminal output.`);
     return false;
   }
 }
@@ -106,9 +108,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const job = JSON.parse(readFileSync(file, 'utf8')) as SetupJob;
       process.exitCode = await runSetup(job, file + '.status') ? 0 : 1;
     } catch (e) {
-      const message = `Worktree setup could not start: ${(e as Error).message}. Agent was not started.`;
+      const message = `Worktree setup could not start: ${(e as Error).message}. Starting agent anyway; check the terminal output.`;
       console.error(message);
-      writeSetupStatus(file + '.status', { state: 'error', message });
+      writeSetupStatus(file + '.status', { state: 'warning', message });
       process.exitCode = 1;
     }
   }

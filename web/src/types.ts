@@ -51,7 +51,7 @@ export interface Session {
   label?: string | null
   /** The session that started this one with aw_spawn (its lead). */
   parent?: string | null
-  setup?: { state: 'running' | 'ready' | 'error'; message: string }
+  setup?: { state: 'running' | 'ready' | 'warning' | 'error'; message: string }
   state: SessionState
   /** Busy, but not needing you (state stays 'working'): compacting, or background work runs on after the turn. */
   busy?: { kind: 'compact' } | { kind: 'background'; tasks: number; nextAt: number | null } | null

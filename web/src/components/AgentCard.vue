@@ -41,7 +41,7 @@ async function saveRename() {
       <button v-else ref="renameButton" class="btn" style="align-self:start" @click="startRename">Rename</button>
       <p v-if="Object.values(state.sessions).some(c => c.parent === s.id)" class="hq-line"><span class="lbl">Team</span>{{ Object.values(state.sessions).filter(c => c.parent === s.id && c.state === 'working').length }} working · {{ Object.values(state.sessions).filter(c => c.parent === s.id).length }} workers</p>
       <p v-if="s.task" class="hq-line"><span class="lbl">Task</span>{{ s.task }}</p>
-      <p class="hq-line"><span class="lbl">Now</span>{{ nowText(s.now) }}</p>
+      <p class="hq-line"><span class="lbl">Now</span>{{ nowText(s.setup?.state === 'warning' ? s.setup.message : s.now) }}</p>
       <p v-if="changes" class="hq-line"><span class="lbl">Changes</span>{{ changes.files }} {{ changes.files === 1 ? 'file' : 'files' }} <b class="add">+{{ changes.added }}</b> <b class="del">−{{ changes.deleted }}</b><template v-if="changes.unseen"> · {{ changes.unseen }} not viewed</template></p>
       <div v-if="s.context" class="hq-line">
         <span class="lbl">Context {{ s.context.pct }}% full · {{ tokenText(s.context.used) }} of {{ tokenText(s.context.limit) }}</span>

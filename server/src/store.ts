@@ -386,6 +386,7 @@ export class Store {
       branch: info.branch, worktree: info.worktree, tmux: null, direct, label: this.deps.labels?.get(id) ?? null, via: null,
       // A started worker, or a new conversation in a worker's pane (/clear), stays on its lead's team
       parent: this.deps.parents?.get(id) ?? prior?.parent ?? null,
+      ...(prior?.setup ? { setup: prior.setup } : {}),
       state: 'idle', waitingSince: null, task: null, lastPrompt: null, now: 'Started',
       log: [], helpers: [], card: null, busy: null, busyEnd: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
       changes: null, viewed: prior && prior.cwd === cwd ? prior.viewed : {},
