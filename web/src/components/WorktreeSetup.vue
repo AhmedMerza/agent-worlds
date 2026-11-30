@@ -7,7 +7,7 @@ import { gsap } from 'gsap'
 
 const props = defineProps<{ world: World; repo: string; reveal?: boolean }>()
 const saved = computed(() => props.world.worktreeSetup?.[props.repo])
-const mode = computed(() => saved.value?.enabled === false ? 'Off' : saved.value?.command?.trim() ? 'Custom' : 'Automatic')
+const mode = computed(() => saved.value?.enabled === false ? 'Off' : saved.value?.command?.trim() ? 'Custom' : 'Copy files only')
 const enabled = ref(saved.value?.enabled !== false)
 const command = ref(saved.value?.command ?? '')
 const timeout = ref(saved.value?.timeoutSeconds ?? 600)
@@ -38,13 +38,13 @@ onBeforeUnmount(() => entrance?.revert())
   <details class="repo-setup" :open="reveal" @toggle="opened">
     <summary>Worktree setup <span ref="badge" :class="['pill', mode === 'Off' ? 'idle' : 'working']">{{ mode }}</span></summary>
     <form ref="fields" class="setup-form" @submit.prevent="save">
-      <p class="why">Before the agent starts, copy <code>.env*</code> from the main checkout and install Composer / Flutter dependencies. A main checkout's <code>.worktreeinclude</code> replaces the copy list with matching ignored files.</p>
-      <p class="why">Setup runs repository code, including install scripts. Its output stays in the terminal; failure or timeout blocks the agent.</p>
+      <p class="why">Before the agent starts, copy <code>.env*</code> from the main checkout. Dependencies install only if you add a setup command. A main checkout's <code>.worktreeinclude</code> replaces the copy list with matching ignored files.</p>
+      <p class="why">A setup command can run repository code, including install scripts. Its output stays in the terminal; failure or timeout shows a warning and the agent starts anyway.</p>
       <fieldset :disabled="busy">
         <label class="setup-toggle"><input v-model="enabled" type="checkbox"> Prepare new worktrees</label>
-        <p v-if="!enabled" class="why">Off: skip both copying files and installing dependencies.</p>
-        <label>Setup command <small class="why">Optional · replaces automatic dependency installs</small>
-          <textarea v-model="command" class="reply-in" rows="2" maxlength="4000" :disabled="!enabled" placeholder="Automatic: composer install / flutter pub get" :aria-label="`Setup command for ${repo}`" spellcheck="false" dir="ltr" />
+        <p v-if="!enabled" class="why">Off: skip copying files and running the setup command.</p>
+        <label>Setup command <small class="why">Optional · runs after copying files</small>
+          <textarea v-model="command" class="reply-in" rows="2" maxlength="4000" :disabled="!enabled" placeholder="Add a command to install dependencies, e.g. composer install" :aria-label="`Setup command for ${repo}`" spellcheck="false" dir="ltr" />
         </label>
         <label class="setup-timeout">Stop setup after <input v-model.number="timeout" class="reply-in" type="number" min="1" max="3600" required :disabled="!enabled" :aria-label="`Setup timeout in seconds for ${repo}`"> seconds</label>
         <button class="btn" type="submit">{{ busy ? 'Saving…' : 'Save worktree setup' }}</button>
