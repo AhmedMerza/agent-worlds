@@ -70,11 +70,12 @@ test('detects dependencies in the new checkout; command override replaces both i
   assert.throws(() => setupOptions({ '/repo': { enabled: 'no' } }), /enabled/);
 });
 
-test('failure and timeout persist actionable errors; timeout kills installer descendants', async () => {
+test('failure and timeout persist actionable warnings; timeout kills installer descendants', async () => {
   const { dir } = repo(), dest = tmp(), status = join(tmp(), 'status');
   const job = { repo: dir, dir: dest, name: 'test', task: '', agent: 'claude', options: { command: 'exit 7' } };
   assert.equal(await runSetup(job, status), false);
-  assert.match(JSON.parse(readFileSync(status, 'utf8')).message, /exited 7.*Agent was not started/);
+  assert.match(JSON.parse(readFileSync(status, 'utf8')).message, /exited 7.*Starting agent anyway/);
+  assert.equal(JSON.parse(readFileSync(status, 'utf8')).state, 'warning');
   const marker = join(dest, 'should-not-exist');
   assert.equal(await runSetup({ ...job, options: { command: `sleep 2; touch '${marker}'`, timeoutSeconds: 1 } }, status), false);
   assert.match(JSON.parse(readFileSync(status, 'utf8')).message, /timed out after 1s/);
@@ -82,7 +83,7 @@ test('failure and timeout persist actionable errors; timeout kills installer des
   assert.equal(existsSync(marker), false);
 });
 
-test('isolated terminal: setup is visible before agent, failures block launch, off switch skips setup; card survives restart', async () => {
+test('isolated terminal: setup is visible before agent, failures still launch, off switch skips setup; card survives restart', async () => {
   const { dir, git } = repo(), home = tmp(), bin = tmp();
   const socket = `aw-test-129-${process.pid}`;
   const tmuxBin = execFileSync('which', ['tmux']).toString().trim();
@@ -106,7 +107,7 @@ test('isolated terminal: setup is visible before agent, failures block launch, o
   const savedPath = process.env.PATH;
   process.env.PATH = bin + ':' + savedPath;
   const token = '1'.repeat(64);
-  const cfg = { ...parseConfig({ claudeBin: agent, worlds: [{ id: 'w', repos: [dir], worktreeSetup: { [dir]: { command: 'echo SETUP-FAIL; exit 9' } } }] }), port: 0 };
+  const cfg = { ...parseConfig({ claudeBin: agent, worlds: [{ id: 'w', repos: [dir], worktreeSetup: { [dir]: { command: 'echo SETUP-FAIL; sleep 1; exit 9' } } }] }), port: 0 };
   let app: ReturnType<typeof startServer> | undefined;
   try {
     const good = await createSession({ repo: dir, home, claudeBin: agent, task: 'good', worktree: true });
@@ -133,22 +134,31 @@ test('isolated terminal: setup is visible before agent, failures block launch, o
     assert.equal(res.status, 201);
     const made = await res.json() as any;
     await app.scan();
-    await wait(() => [...app!.store.sessions.values()].some((s) => s.state === 'error'));
-    const card = [...app.store.sessions.values()].find((s) => s.state === 'error')!;
+    const pending = [...app.store.sessions.values()].find((s) => s.tmux?.session === made.tmuxSession)!;
+    const pendingPost = (path: string, body: unknown) => fetch(`http://127.0.0.1:${(app!.server.address() as any).port}${path}`, { method: 'POST', headers: { 'x-aw-token': token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await pendingPost(`/api/sessions/${encodeURIComponent(pending.id)}/input`, { text: 'wait' })).status, 409);
+    assert.equal((await pendingPost(`/api/sessions/${encodeURIComponent(pending.id)}/continue`, { agent: 'codex' })).status, 409);
+    await wait(() => [...app!.store.sessions.values()].some((s) => s.setup?.state === 'warning'));
+    const card = [...app.store.sessions.values()].find((s) => s.setup?.state === 'warning')!;
     assert.match(card.now, /exit 9|exited 9/);
     const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${(app!.server.address() as any).port}${path}`, { method: 'POST', headers: { 'x-aw-token': token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    assert.equal((await post(`/api/sessions/${encodeURIComponent(card.id)}/input`, { text: 'continue' })).status, 409);
-    assert.equal((await post(`/api/sessions/${encodeURIComponent(card.id)}/continue`, { agent: 'codex' })).status, 409);
+    assert.equal((await post(`/api/sessions/${encodeURIComponent(card.id)}/input`, { text: 'continue' })).status, 200);
+    assert.equal((await post(`/api/sessions/${encodeURIComponent(card.id)}/continue`, { agent: 'invalid' })).status, 422, 'handoff reaches agent validation after a warning');
     const runResponse = await post('/api/runs', { worldId: 'w', repo: dir, task: 'broken setup run', worktree: true, steps: [{ kind: 'build', agent: 'claude' }] });
     assert.ok([201, 422].includes(runResponse.status));
     const runId = (await runResponse.json() as any).run.id;
-    await wait(() => [...app!.store.sessions.values()].filter((s) => s.state === 'error').length === 2);
-    assert.equal((await post(`/api/runs/${runId}/next`, {})).status, 409, 'a failed setup cannot be skipped by advancing a run');
-    assert.equal(existsSync(join(card.cwd, 'agent-started')), false);
+    assert.equal((await post(`/api/runs/${runId}/next`, {})).status, 409, 'running setup still holds run advancement');
+    await wait(() => [...app!.store.sessions.values()].filter((s) => s.setup?.state === 'warning').length === 2);
+    assert.equal((await post(`/api/runs/${runId}/next`, {})).status, 200, 'a setup warning allows advancing a run');
+    await wait(() => existsSync(join(card.cwd, 'agent-started')));
+    assert.equal(card.state, 'starting');
+    const failedScreen = tmux('capture-pane', '-p', '-J', '-t', made.tmuxSession, '-S', '-100');
+    assert.ok(failedScreen.indexOf('SETUP-FAIL') < failedScreen.indexOf('NATIVE-AGENT-PROMPT'));
+    assert.match(card.now, /Starting agent anyway/);
     assert.match(tmux('capture-pane', '-p', '-t', made.tmuxSession), /SETUP-FAIL/);
     await app.close();
     app = startServer(cfg, token, { home }); await app.listen(); await app.scan();
-    assert.ok([...app.store.sessions.values()].some((s) => s.state === 'error' && s.cwd === card.cwd));
+    assert.ok([...app.store.sessions.values()].some((s) => s.setup?.state === 'warning' && s.cwd === card.cwd));
   } finally {
     await app?.close();
     try { tmux('kill-server'); } catch { /* no test server */ }
@@ -216,6 +226,14 @@ test('a completed setup never replaces a real idle conversation during restart a
     assert.ok(app.store.sessions.has(id), 'the live conversation is adopted without waiting for another hook');
     assert.equal(app.store.sessions.has('starting:aw-repo'), false);
     assert.equal(app.store.sessions.get(id)?.state, 'idle');
+    writeFileSync(join(home, 'worktree-setup', 'aw-repo.json.status'), JSON.stringify({ state: 'warning', message: 'Worktree setup warning: exit 7. Starting agent anyway.' }));
+    await app.scan();
+    assert.equal(app.store.sessions.get(id)?.setup?.state, 'warning', 'setup warning reaches an already adopted conversation');
+    assert.equal(app.store.sessions.get(id)?.state, 'idle', 'warning never replaces native agent state');
+    assert.equal(app.store.sessions.get(id)?.card, null);
+    writeFileSync(join(home, 'worktree-setup', 'aw-repo.json.status'), JSON.stringify({ state: 'ready', message: 'Worktree ready. Starting agent…' }));
+    await app.scan();
+    assert.equal(app.store.sessions.get(id)?.setup?.state, 'ready', 'ready status cannot leave an adopted conversation with stale running setup');
   } finally { await app.close(); }
 });
 
@@ -233,9 +251,58 @@ test('a running setup is recovered after restart and still gates the agent until
     assert.ok(card, 'the pending setup card is restored');
     assert.equal(card.setup?.state, 'running');
     assert.equal(card.now, 'Running composer install');
-    writeFileSync(file + '.status', JSON.stringify({ state: 'error', message: 'Worktree setup failed: timed out after 1s. Agent was not started.' }));
+    writeFileSync(file + '.status', JSON.stringify({ state: 'error', message: 'Worktree setup failed: exited 7. Agent was not started. Start a new session.' }));
     await app.scan();
-    assert.equal(card.state, 'error');
-    assert.match(card.card && 'summary' in card.card ? card.card.summary! : '', /timed out after 1s/);
+    assert.equal(card.state, 'error', 'legacy stopped wrappers must not look as though they are starting');
+    assert.equal(card.card?.kind, 'error');
+    writeFileSync(file + '.status', JSON.stringify({ state: 'warning', message: 'Worktree setup warning: timed out after 1s. Starting agent anyway.' }));
+    await app.scan();
+    assert.equal(card.state, 'starting');
+    assert.equal(card.setup?.state, 'warning');
+    assert.match(card.now, /timed out after 1s/);
   } finally { await app.close(); }
+});
+
+
+test('exit 127 explains a missing command on PATH as a warning', async () => {
+  const { dir } = repo(), dest = tmp(), status = join(tmp(), 'status');
+  await runSetup({ repo: dir, dir: dest, name: 'missing-tool', task: '', agent: 'claude', options: { command: 'aw_missing_setup_tool pub get' } }, status);
+  const result = JSON.parse(readFileSync(status, 'utf8'));
+  assert.match(result.message, /not found on PATH; skipped aw_missing_setup_tool pub get/);
+  assert.equal(result.state, 'warning');
+  assert.doesNotMatch(result.message, /Agent was not started/);
+});
+
+test('agent starts after setup failure and timeout with unchanged native arguments', async () => {
+  const { dir } = repo(), home = tmp(), bin = tmp();
+  const socket = `aw-test-warning-${process.pid}`;
+  const tmuxBin = execFileSync('which', ['tmux']).toString().trim();
+  const tmux = (...args: string[]) => execFileSync(tmuxBin, ['-L', socket, ...args], { env: { ...process.env, TMUX: '' } }).toString();
+  writeFileSync(join(bin, 'tmux'), `#!/bin/sh\nTMUX= exec '${tmuxBin}' -L '${socket}' "$@"\n`);
+  chmodSync(join(bin, 'tmux'), 0o755);
+  const agent = join(bin, 'agent');
+  writeFileSync(agent, '#!/bin/sh\nprintf "%s\\n" "$@" > native-args\necho NATIVE-PROMPT\nsleep 60\n');
+  chmodSync(agent, 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = bin + ':' + path;
+  let nativeArgs: string | undefined;
+  try {
+    for (const command of ['true', 'exit 7', 'sleep 3']) {
+      const made = await createSession({ repo: dir, home, claudeBin: agent, task: 'native task', worktree: true, setup: { command, timeoutSeconds: 1 } });
+      await wait(() => existsSync(join(made.dir, 'native-args')));
+      const output = tmux('capture-pane', '-p', '-J', '-t', made.tmuxSession, '-S', '-100');
+      assert.match(output, /NATIVE-PROMPT/);
+      if (command !== 'true') {
+        assert.match(output, /Starting agent anyway/);
+        assert.ok(output.indexOf('Starting agent anyway') < output.indexOf('NATIVE-PROMPT'));
+      }
+      const args = readFileSync(join(made.dir, 'native-args'), 'utf8');
+      nativeArgs ??= args;
+      assert.equal(args, nativeArgs, 'setup warnings never change native arguments');
+      assert.match(args, /native task/);
+    }
+  } finally {
+    try { tmux('kill-server'); } catch { /* no test server */ }
+    process.env.PATH = path;
+  }
 });

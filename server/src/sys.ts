@@ -185,8 +185,8 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     writeFileSync(setupFile, JSON.stringify(job), { mode: 0o600 });
     writeSetupStatus(setupFile + '.status', { state: 'running', message: 'Preparing worktree configuration and dependencies…' });
     const runner = fileURLToPath(new URL('./worktree-setup.ts', import.meta.url));
-    // Keep a failed setup visible until End. Never drop into a shell that could consume agent input.
-    command = { file: '/bin/sh', argv: ['-c', `if ${[process.execPath, runner, setupFile].map(shq).join(' ')}; then exec ${[chain.file, ...chain.argv].map(shq).join(' ')}; else exec ${shq(process.execPath)} -e 'setInterval(() => {}, 2147483647)'; fi`] };
+    // Keep setup output above the native agent, even when preparation fails.
+    command = { file: '/bin/sh', argv: ['-c', `${[process.execPath, runner, setupFile].map(shq).join(' ')}; exec ${[chain.file, ...chain.argv].map(shq).join(' ')}`] };
   }
   if (direct) {
     // AGENT_WORLDS_PTY lets aw-hook tell the server which of its sessions an event belongs to (tmux has TMUX_PANE for that).

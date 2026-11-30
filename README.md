@@ -188,9 +188,12 @@ In **Manage worlds → the repo → Worktree setup**, turn preparation off to sk
 installs, or set a shell command to replace automatic installs. File copying still happens with
 a custom command. Setup can run repository scripts and hooks: its output is visible in the
 session's terminal, with a default ten-minute timeout (configurable from 1 to 3,600 seconds).
-Failure or timeout leaves an error card and the terminal available; the agent does not start.
-Check the terminal, adjust the repo's setup settings, and start a new session. Setup status
-survives a server restart while its tmux terminal is alive.
+Failure or timeout leaves a warning on the session card, and the agent starts anyway with its
+native arguments and prompt unchanged. Missing commands are reported as not found on PATH.
+Setup output stays above the agent in the terminal; a timeout kills the setup process group.
+Only running setup holds messages, handoffs and run advancement. Setup status survives a server
+restart while its terminal is alive. Sessions already stopped by an older version still need a
+new session; restarting the server cannot replace their old terminal launcher.
 
 The saved per-repo options are `worlds[].worktreeSetup["/absolute/repo/path"]` in `config.json`:
 `{ "enabled": true, "command": "", "timeoutSeconds": 600 }`. Leaving a field unset uses its

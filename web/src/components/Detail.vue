@@ -48,7 +48,7 @@ async function copyAttach() {
       <RunCard v-if="run" :run="run.run" :here="run.step" />
       <p v-if="s.task" class="now"><span class="lbl">Task (first prompt)</span>{{ s.task }}</p>
       <p v-if="s.lastPrompt && s.lastPrompt !== s.task" class="now"><span class="lbl">Last message you sent</span>{{ s.lastPrompt }}</p>
-      <p class="now"><span class="lbl">Now</span>{{ nowText(s.now) }}</p>
+      <p class="now"><span class="lbl">Now</span>{{ nowText(s.setup?.state === 'warning' ? s.setup.message : s.now) }}</p>
       <div v-if="s.context">
         <span class="lbl">Context {{ s.context.pct }}% full</span>
         <div class="meter"><i :style="{ width: Math.min(100, s.context.pct) + '%', background: ctxColor(s.context.pct) }" /></div>
@@ -78,7 +78,7 @@ async function copyAttach() {
         <button class="btn" @click="ui.recentRepo = s.repo; ui.recentOpen = true">Past sessions here</button>
         <button v-if="world?.id === UNSORTED.id" class="btn" @click="ui.putSession = s.id">Put {{ s.repoName }} in a world…</button>
         <button v-else-if="state.worlds.length > 1" class="btn" @click="ui.moveSession = s.id">Move to another world…</button>
-        <ContinueIn v-if="!s.setup || s.setup.state === 'ready'" :session-id="s.id" :current="s.agent ?? 'claude'" :repo-name="s.repoName" />
+        <ContinueIn v-if="!s.setup || s.setup.state !== 'running'" :session-id="s.id" :current="s.agent ?? 'claude'" :repo-name="s.repoName" />
       </div>
     </div>
   </section>

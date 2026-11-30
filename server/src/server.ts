@@ -455,7 +455,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         const job = JSON.parse(readFileSync(join(folder, name), 'utf8')) as SetupJob;
         const status = JSON.parse(readFileSync(join(folder, name) + '.status', 'utf8')) as SetupStatus;
         const live = [...store.sessions.values()].find((s) => s.tmux?.session === job.name || s.direct === job.name);
-        if (live && !live.id.startsWith('starting:')) continue;
+        if (live && !live.id.startsWith('starting:')) {
+          if (live.setup?.state !== status.state || live.setup?.message !== status.message) { live.setup = status; store.push(live); }
+          continue;
+        }
         const pane = [...(panes?.entries() ?? [])].find(([, sessions]) => sessions.has(job.name))?.[0] ?? null;
         if (!live && !pane) continue; // ended session: never recreate its card
         const id = live?.id ?? await store.addStarting({ tmuxSession: job.name, pane, dir: job.dir, task: job.task, agent: isAgent(job.agent) ? job.agent : 'claude', parent: job.parent });
@@ -465,15 +468,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         if (card.now !== message || card.setup?.state !== status.state || card.state !== (status.state === 'error' ? 'error' : 'starting')) {
           card.setup = status;
           card.now = message;
+          // An old runner's stopped terminal cannot be resumed by restarting the server.
           card.state = status.state === 'error' ? 'error' : 'starting';
           card.card = status.state === 'error' ? { kind: 'error', summary: message } : null;
           store.push(card);
-        }
-        if (status.state === 'error') for (const r of runs.values()) {
-          const step = r.steps[r.current];
-          if (r.status === 'running' && ((pane && step.pane === pane) || (card.direct && step.direct === card.direct))) {
-            r.status = 'failed'; r.note = message; pushRun(r);
-          }
         }
       } catch (e) { console.error('[agent-worlds] cannot read worktree setup status', name, (e as Error).message); }
     }
@@ -1040,7 +1038,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (r.status !== 'waiting' && r.status !== 'running') return send(res, 409, { error: `the run is ${r.status}` });
       const current = r.steps[r.current];
       const setupSession = [...store.sessions.values()].find((s) => (current.pane && s.tmux?.pane === current.pane) || (current.direct && s.direct === current.direct));
-      if (setupSession?.setup && setupSession.setup.state !== 'ready') return send(res, 409, { error: 'Worktree setup must succeed before the run can move on.' });
+      if (setupSession?.setup && setupSession.setup.state === 'running') return send(res, 409, { error: 'Worktree setup is still running.' });
       if (moving.has(r.id)) return send(res, 409, { error: 'the run is already moving on to the next step' });
       // A checkpoint passed, or you move a step on that never handed off.
       await moveOn(r, async () => {
@@ -1086,7 +1084,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (cm && method === 'POST') {
       const s = store.sessions.get(decodeURIComponent(cm[1]));
       if (!s) return send(res, 404, { error: 'no such session' });
-      if (s.setup && s.setup.state !== 'ready') return send(res, 409, { error: 'Worktree setup has not succeeded. Check its terminal and setup settings, then start a new session.' });
+      if (s.setup && s.setup.state === 'running') return send(res, 409, { error: 'Worktree setup is still running. Watch its terminal.' });
       const b = await readBody(req);
       if (!isAgent(b.agent)) return send(res, 422, { error: `agent must be one of ${Object.keys(AGENTS).join(', ')}` });
       if (b.agent === s.agent) return send(res, 409, { error: `this session already runs ${AGENTS[s.agent].name}` });
@@ -1220,7 +1218,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (m[2] === 'ack') return store.ack(id) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'no such session' });
       const s = store.sessions.get(id);
       if (!s) return send(res, 404, { error: 'no such session' });
-      if (s.setup && s.setup.state !== 'ready') return send(res, 409, { error: 'The agent has not started: worktree setup must succeed first. Check its terminal.' });
+      if (s.setup && s.setup.state === 'running') return send(res, 409, { error: 'The agent has not started: worktree setup is still running. Watch its terminal.' });
       if (typeof body.text !== 'string' || body.text.length > 10000) return send(res, 400, { error: 'text must be a string up to 10000 chars' });
       if (s.direct) return direct.type(s.direct, body.text.replace(/\r\n?/g, '\n')) ? send(res, 200, { ok: true }) : send(res, 409, { error: 'session has ended' });
       if (!s.tmux) return send(res, 409, { error: 'session is not running in tmux' });
