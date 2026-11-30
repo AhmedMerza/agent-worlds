@@ -59,12 +59,13 @@ test('.worktreeinclude replaces defaults, supports gitignore patterns and negati
   assert.equal(copySetupFiles(dir, tmp()), 0);
 });
 
-test('detects dependencies in the new checkout; command override replaces both installers', () => {
+test('no installer runs without a command, even with dependency manifests', () => {
   const dir = tmp();
   assert.deepEqual(setupCommands(dir, {}), []);
   writeFileSync(join(dir, 'composer.lock'), '{}');
   writeFileSync(join(dir, 'pubspec.yaml'), 'name: test');
-  assert.deepEqual(setupCommands(dir, {}), ['composer install --no-interaction --prefer-dist --no-progress', 'flutter pub get']);
+  assert.deepEqual(setupCommands(dir, {}), []);
+  assert.deepEqual(setupCommands(dir, { command: '  \n' }), []);
   assert.deepEqual(setupCommands(dir, { command: 'my-setup' }), ['my-setup']);
   assert.throws(() => setupOptions({ '/repo': { timeoutSeconds: 0 } }), /timeoutSeconds/);
   assert.throws(() => setupOptions({ '/repo': { enabled: 'no' } }), /enabled/);
@@ -117,14 +118,20 @@ test('isolated terminal: setup is visible before agent, failures still launch, o
     assert.equal(creation.branch, good.branch);
     assert.equal(creation.baseSha, execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
     const screen = () => tmux('capture-pane', '-p', '-t', good.tmuxSession, '-S', '-100');
-    await wait(() => screen().includes('INSTALLING'));
-    assert.equal(existsSync(join(good.dir, 'agent-started')), false);
     await wait(() => existsSync(join(good.dir, 'agent-started')));
-    assert.equal(readFileSync(join(good.dir, 'installed-lock'), 'utf8'), 'branch-lock');
+    assert.equal(existsSync(join(good.dir, 'installed-lock')), false);
     assert.equal(readFileSync(join(good.dir, '.env'), 'utf8'), 'copied');
-    assert.equal(readFileSync(join(good.dir, 'flutter-args'), 'utf8').trim(), 'pub get');
-    assert.equal(readFileSync(join(good.dir, 'flutter-installed-lock'), 'utf8'), 'flutter-branch-lock');
-    assert.ok(screen().indexOf('INSTALLING') < screen().indexOf('NATIVE-AGENT-PROMPT'));
+    assert.equal(existsSync(join(good.dir, 'flutter-args')), false);
+    assert.equal(existsSync(join(good.dir, 'flutter-installed-lock')), false);
+    assert.doesNotMatch(screen(), /INSTALLING/);
+    assert.match(screen(), /NATIVE-AGENT-PROMPT/);
+    const custom = await createSession({ repo: dir, home, claudeBin: agent, task: 'custom', worktree: true, setup: { command: 'composer install' } });
+    await wait(() => existsSync(join(custom.dir, 'agent-started')));
+    assert.equal(readFileSync(join(custom.dir, 'installed-lock'), 'utf8'), 'branch-lock');
+    assert.equal(readFileSync(join(custom.dir, '.env'), 'utf8'), 'copied');
+    assert.equal(existsSync(join(custom.dir, 'flutter-args')), false);
+    const customScreen = tmux('capture-pane', '-p', '-t', custom.tmuxSession, '-S', '-100');
+    assert.ok(customScreen.indexOf('INSTALLING') < customScreen.indexOf('NATIVE-AGENT-PROMPT'));
     const off = await createSession({ repo: dir, home, claudeBin: agent, worktree: true, setup: { enabled: false, command: 'exit 99' } });
     await wait(() => existsSync(join(off.dir, 'agent-started')));
     assert.equal(existsSync(join(off.dir, '.env')), false);

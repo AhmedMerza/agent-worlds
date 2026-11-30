@@ -175,9 +175,9 @@ git worktree and with an optional first task. The task field can stay empty for 
 In a folder that is not a git repo the session starts right there, with no worktree or branch option.
 
 New worktrees prepare themselves before the agent starts. They copy the main checkout's root
-`.env*` files, then run `composer install --no-interaction --prefer-dist --no-progress` when the
-new branch has `composer.lock`, and `flutter pub get` when it has `pubspec.yaml`. Installs use
-that branch's files, including its lockfiles; dependency directories are never copied.
+`.env*` files only by default; no dependency installer runs automatically. Add a per-repo setup
+command to install dependencies, e.g. `composer install` or `flutter pub get`. Commands run in
+the new checkout; dependency directories are never copied.
 
 A `.worktreeinclude` in the main checkout replaces the automatic `.env*` copy list. It uses
 gitignore patterns (including comments and `!` exclusions), and selects only gitignored files.
@@ -185,7 +185,7 @@ An empty file copies nothing. Existing files and symlinks in the new checkout ar
 overwritten; copying through a directory symlink outside the worktree fails setup.
 
 In **Manage worlds → the repo → Worktree setup**, turn preparation off to skip both copying and
-installs, or set a shell command to replace automatic installs. File copying still happens with
+commands, or add your own shell command. File copying still happens with
 a custom command. Setup can run repository scripts and hooks: its output is visible in the
 session's terminal, with a default ten-minute timeout (configurable from 1 to 3,600 seconds).
 Failure or timeout leaves a warning on the session card, and the agent starts anyway with its
@@ -197,7 +197,7 @@ new session; restarting the server cannot replace their old terminal launcher.
 
 The saved per-repo options are `worlds[].worktreeSetup["/absolute/repo/path"]` in `config.json`:
 `{ "enabled": true, "command": "", "timeoutSeconds": 600 }`. Leaving a field unset uses its
-default; a blank command keeps automatic dependency detection. Existing sessions and resumed
+default; a blank command copies files only. Existing sessions and resumed
 conversations do not rerun setup.
 
 ### Worktree cleanup

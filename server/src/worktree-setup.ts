@@ -54,9 +54,9 @@ export function copySetupFiles(repo: string, dir: string): number {
   return copied;
 }
 
-export function setupCommands(dir: string, options: SetupOptions): string[] {
+export function setupCommands(_dir: string, options: SetupOptions): string[] {
   if (options.command?.trim()) return [options.command];
-  return [...(existsSync(join(dir, 'composer.lock')) ? ['composer install --no-interaction --prefer-dist --no-progress'] : []), ...(existsSync(join(dir, 'pubspec.yaml')) ? ['flutter pub get'] : [])];
+  return [];
 }
 
 /** A separate process in the session's own terminal: survives server restarts and inherits its real stdio. */
@@ -84,7 +84,7 @@ export async function runSetup(job: SetupJob, statusFile: string): Promise<boole
   });
   try {
     report('running', 'Copying worktree configuration…');
-    // Discovery and copying can block (large or remote filesystems), so they share the install deadline.
+    // Discovery and copying can block (large or remote filesystems), so they share the setup deadline.
     await execute(process.execPath, [fileURLToPath(import.meta.url), '--copy', job.repo, job.dir], 'copying configuration');
     for (const command of setupCommands(job.dir, job.options)) {
       report('running', `Running ${command}`);
