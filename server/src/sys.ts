@@ -154,8 +154,17 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     baseSha = (await run('git', ['-C', opts.repo, 'rev-parse', start + '^{commit}']))?.trim() ?? null;
     if (!baseSha) throw new Error('could not record worktree base SHA');
     dir = join(`${opts.repo}-worktrees`, branch.replace(/\//g, '-'));
-    const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', '-b', branch, dir, baseSha]);
-    if (err !== null) throw new Error(`git worktree add failed: ${err}`);
+    const existed = (await run('git', ['-C', opts.repo, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`])) !== null;
+    // A big checkout (30k+ files) takes well over the default 30s; a kill there left a branch with no worktree.
+    const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', '-b', branch, dir, baseSha], WORKTREE_ADD_TIMEOUT_MS);
+    if (err !== null) {
+      if (!existed) { // only undo what this call made; never a branch the user already had
+        await run('git', ['-C', opts.repo, 'worktree', 'remove', '--force', dir]);
+        await run('git', ['-C', opts.repo, 'worktree', 'prune']);
+        await run('git', ['-C', opts.repo, 'branch', '-D', branch]);
+      }
+      throw new Error(`git worktree add failed: ${err}`);
+    }
   }
   const name = `${opts.prefix ?? 'aw-'}${slug(basename(opts.repo))}-${id}`;
   if (branch && baseSha) {
@@ -206,8 +215,15 @@ export async function createSession(opts: { repo: string; task?: string; worktre
 }
 
 /** null on success, else the trimmed stderr. */
-function runErr(cmd: string, args: string[]): Promise<string | null> {
+export const WORKTREE_ADD_TIMEOUT_MS = 10 * 60_000;
+/** null on success, else the reason: a timeout says so, and git's progress lines ("Updating files: 20%") are dropped. */
+export function runErr(cmd: string, args: string[], timeout = 30_000): Promise<string | null> {
   return new Promise((done) => {
-    execFile(cmd, args, { timeout: 30_000 }, (err, _o, stderr) => done(err ? (String(stderr).trim() || err.message).slice(0, 500) : null));
+    execFile(cmd, args, { timeout }, (err, _o, stderr) => {
+      if (!err) return done(null);
+      const lines = String(stderr).split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^(Updating files|Preparing worktree):?/.test(l));
+      const why = (err as { killed?: boolean }).killed ? `timed out after ${Math.round(timeout / 1000)}s` : '';
+      done([why, lines.join('\n') || (why ? '' : err.message)].filter(Boolean).join(': ').slice(-500));
+    });
   });
 }
