@@ -154,8 +154,21 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     baseSha = (await run('git', ['-C', opts.repo, 'rev-parse', start + '^{commit}']))?.trim() ?? null;
     if (!baseSha) throw new Error('could not record worktree base SHA');
     dir = join(`${opts.repo}-worktrees`, branch.replace(/\//g, '-'));
-    const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', '-b', branch, dir, baseSha]);
-    if (err !== null) throw new Error(`git worktree add failed: ${err}`);
+    // The branch is made on its own first: `git branch` fails atomically when it exists, so on a failed add the
+    // branch, and any checkout git registered on it, are provably this call's to undo (never a user's or a racing call's).
+    const made = await runErr('git', ['-C', opts.repo, 'branch', '--no-track', branch, baseSha]);
+    if (made !== null) throw new Error(`could not create branch ${branch}: ${made}`);
+    // A big checkout (30k+ files) takes well over 30s; a kill there left a branch with no worktree.
+    const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', dir, branch], WORKTREE_ADD_TIMEOUT_MS);
+    if (err !== null) {
+      const list = (await run('git', ['-C', opts.repo, 'worktree', 'list', '--porcelain'], WORKTREE_ADD_TIMEOUT_MS)) ?? '';
+      for (const entry of list.split('\n\n')) {
+        const path = /^worktree (.+)$/m.exec(entry)?.[1];
+        if (path && entry.split('\n').includes(`branch refs/heads/${branch}`)) await run('git', ['-C', opts.repo, 'worktree', 'remove', '--force', path], WORKTREE_ADD_TIMEOUT_MS);
+      }
+      await run('git', ['-C', opts.repo, 'branch', '-D', branch]);
+      throw new Error(`git worktree add failed: ${err}`);
+    }
   }
   const name = `${opts.prefix ?? 'aw-'}${slug(basename(opts.repo))}-${id}`;
   if (branch && baseSha) {
@@ -205,9 +218,15 @@ export async function createSession(opts: { repo: string; task?: string; worktre
   return { tmuxSession: name, dir, branch, pane: PANE_RE.test(pane) ? pane : null, ...(setupFile ? { setupFile } : {}) };
 }
 
-/** null on success, else the trimmed stderr. */
-function runErr(cmd: string, args: string[]): Promise<string | null> {
+export const WORKTREE_ADD_TIMEOUT_MS = 10 * 60_000;
+/** null on success, else the reason: a timeout says so, and git's progress lines ("Updating files: 20%") are dropped. */
+export function runErr(cmd: string, args: string[], timeout = 30_000): Promise<string | null> {
   return new Promise((done) => {
-    execFile(cmd, args, { timeout: 30_000 }, (err, _o, stderr) => done(err ? (String(stderr).trim() || err.message).slice(0, 500) : null));
+    execFile(cmd, args, { timeout }, (err, _o, stderr) => {
+      if (!err) return done(null);
+      const lines = String(stderr).split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^(Updating files|Preparing worktree):?/.test(l));
+      const why = (err as { killed?: boolean }).killed ? `timed out after ${timeout / 1000}s` : '';
+      done([why, lines.join('\n') || (why ? '' : err.message)].filter(Boolean).join(': ').slice(-500));
+    });
   });
 }

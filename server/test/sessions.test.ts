@@ -11,7 +11,7 @@ import { reviewOf, testLine, TEST_RE } from '../src/review.ts';
 import { Store } from '../src/store.ts';
 import { Insights, runClaude } from '../src/insights.ts';
 import { parseConfig } from '../src/config.ts';
-import { createSession } from '../src/sys.ts';
+import { createSession, runErr } from '../src/sys.ts';
 import { startServer } from '../src/server.ts';
 import { ev, stubClaude, tmp } from './fixtures.ts';
 import { createServer as createNetServer } from 'node:net';
@@ -67,7 +67,38 @@ test('createSession: worktree on a new branch, tmux session in it', async () => 
     try { execFileSync('tmux', ['kill-session', '-t', '=' + r.tmuxSession]); } catch { /* already gone */ }
   }
   await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'bad..name', prefix: 'awtest-' }), /invalid branch/);
-  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: r.branch!, prefix: 'awtest-' }), /worktree add failed/);
+  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: r.branch!, prefix: 'awtest-' }), /could not create branch .*already exists/);
+  assert.ok(existsSync(r.dir) && git(repo, 'worktree', 'list').includes(r.dir), 'a checkout the user already had is kept');
+  git(repo, 'branch', 'keep-me');
+  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'keep-me', prefix: 'awtest-' }), /already exists/);
+  assert.equal(git(repo, 'branch', '--list', 'keep-me').trim(), 'keep-me', 'a branch the user already had is kept');
+});
+
+test('createSession: a worktree add that fails after making its branch leaves no branch or worktree behind', async () => {
+  const repo = gitRepo();
+  git(repo, 'config', 'core.hooksPath', '.git/hooks'); // a global hooksPath must not skip the failing hook
+  writeFileSync(join(repo, '.git/hooks/post-checkout'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(repo, '.git/hooks/post-checkout'), 0o755);
+  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'aw/doomed', claudeBin: stubClaude(tmp(), 'sleep 30'), prefix: 'awtest-' }), /worktree add failed/);
+  assert.equal(git(repo, 'branch', '--list', 'aw/doomed').trim(), '');
+  assert.ok(!git(repo, 'worktree', 'list').includes('aw-doomed'));
+  assert.ok(!existsSync(join(`${repo}-worktrees`, 'aw-doomed')));
+});
+
+test('createSession: a failed add never removes another checkout that shares its folder name', async () => {
+  const repo = gitRepo();
+  const other = join(`${repo}-worktrees`, 'aw-foo');
+  git(repo, 'worktree', 'add', '-q', '-b', 'aw-foo', other);
+  writeFileSync(join(other, 'unsaved.txt'), 'work in progress');
+  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'aw/foo', prefix: 'awtest-' }), /worktree add failed/);
+  assert.equal(readFileSync(join(other, 'unsaved.txt'), 'utf8'), 'work in progress');
+  assert.equal(git(repo, 'branch', '--list', 'aw/foo').trim(), '');
+});
+
+test('runErr: a timeout says so and drops git progress lines', async () => {
+  const err = await runErr('sh', ['-c', 'printf "Preparing worktree\\nUpdating files: 20%% (1/5)\\rUpdating files: 40%% (2/5)\\r" >&2; sleep 5'], 300);
+  assert.equal(err, 'timed out after 0.3s');
+  assert.equal(await runErr('sh', ['-c', 'echo "fatal: bad thing" >&2; exit 1']), 'fatal: bad thing');
 });
 
 test('POST /api/sessions validates, PWA files are public, multiple listen addresses', async () => {
