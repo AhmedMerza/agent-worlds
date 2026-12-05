@@ -81,6 +81,16 @@ test('createSession: a worktree add that fails after making its branch leaves no
   assert.ok(!existsSync(join(`${repo}-worktrees`, 'aw-doomed')));
 });
 
+test('createSession: a failed add never removes another checkout that shares its folder name', async () => {
+  const repo = gitRepo();
+  const other = join(`${repo}-worktrees`, 'aw-foo');
+  git(repo, 'worktree', 'add', '-q', '-b', 'aw-foo', other);
+  writeFileSync(join(other, 'unsaved.txt'), 'work in progress');
+  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'aw/foo', prefix: 'awtest-' }), /worktree add failed/);
+  assert.equal(readFileSync(join(other, 'unsaved.txt'), 'utf8'), 'work in progress');
+  assert.equal(git(repo, 'branch', '--list', 'aw/foo').trim(), '');
+});
+
 test('runErr: a timeout says so and drops git progress lines', async () => {
   const err = await runErr('sh', ['-c', 'printf "Preparing worktree\\nUpdating files: 20%% (1/5)\\rUpdating files: 40%% (2/5)\\r" >&2; sleep 5'], 300);
   assert.equal(err, 'timed out after 0s');

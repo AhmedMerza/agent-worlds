@@ -1,7 +1,7 @@
 import { execFile } from './child.ts';
 import { dirname, basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { recordWorktree } from './worktree-cleanup.ts';
 import { homeDir } from './config.ts';
@@ -155,14 +155,13 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     if (!baseSha) throw new Error('could not record worktree base SHA');
     dir = join(`${opts.repo}-worktrees`, branch.replace(/\//g, '-'));
     const existed = (await run('git', ['-C', opts.repo, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`])) !== null;
+    const dirExisted = existsSync(dir); // aw/foo and aw-foo share a folder: never remove one this call did not make
     // A big checkout (30k+ files) takes well over the default 30s; a kill there left a branch with no worktree.
     const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', '-b', branch, dir, baseSha], WORKTREE_ADD_TIMEOUT_MS);
     if (err !== null) {
-      if (!existed) { // only undo what this call made; never a branch the user already had
-        await run('git', ['-C', opts.repo, 'worktree', 'remove', '--force', dir]);
-        await run('git', ['-C', opts.repo, 'worktree', 'prune']);
-        await run('git', ['-C', opts.repo, 'branch', '-D', branch]);
-      }
+      // only undo what this call made; never a branch or checkout the user already had
+      if (!dirExisted) { await run('git', ['-C', opts.repo, 'worktree', 'remove', '--force', dir]); await run('git', ['-C', opts.repo, 'worktree', 'prune']); }
+      if (!existed) await run('git', ['-C', opts.repo, 'branch', '-D', branch]);
       throw new Error(`git worktree add failed: ${err}`);
     }
   }
