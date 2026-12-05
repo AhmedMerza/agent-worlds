@@ -67,7 +67,7 @@ test('createSession: worktree on a new branch, tmux session in it', async () => 
     try { execFileSync('tmux', ['kill-session', '-t', '=' + r.tmuxSession]); } catch { /* already gone */ }
   }
   await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'bad..name', prefix: 'awtest-' }), /invalid branch/);
-  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: r.branch!, prefix: 'awtest-' }), /worktree add failed/);
+  await assert.rejects(createSession({ repo, task: '', worktree: true, branch: r.branch!, prefix: 'awtest-' }), /could not create branch .*already exists/);
   assert.ok(existsSync(r.dir) && git(repo, 'worktree', 'list').includes(r.dir), 'a checkout the user already had is kept');
   git(repo, 'branch', 'keep-me');
   await assert.rejects(createSession({ repo, task: '', worktree: true, branch: 'keep-me', prefix: 'awtest-' }), /already exists/);

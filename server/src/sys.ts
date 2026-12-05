@@ -157,7 +157,7 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     // The branch is made on its own first: `git branch` fails atomically when it exists, so on a failed add the
     // branch, and any checkout git registered on it, are provably this call's to undo (never a user's or a racing call's).
     const made = await runErr('git', ['-C', opts.repo, 'branch', '--no-track', branch, baseSha]);
-    if (made !== null) throw new Error(`git worktree add failed: ${made}`);
+    if (made !== null) throw new Error(`could not create branch ${branch}: ${made}`);
     // A big checkout (30k+ files) takes well over 30s; a kill there left a branch with no worktree.
     const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', dir, branch], WORKTREE_ADD_TIMEOUT_MS);
     if (err !== null) {
