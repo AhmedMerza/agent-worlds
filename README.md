@@ -394,7 +394,8 @@ So you can tell Claude "ask the Codex session to review your plan". As soon as t
 (at its prompt, or its turn has ended), Agent Worlds types a one-line notice into its terminal:
 "[Agent Worlds] A new message from Claude Code 1a2b3c4d…: call the aw_inbox tool". The message
 itself only travels through the tool, never through the terminal. A session that is mid-turn gets
-the notice when its turn ends. Every message shows in both sessions' recent steps.
+the notice when its turn ends. A session whose last message was a question to you gets it after 2 minutes,
+the time you may need to type an answer; nothing is ever typed into a permission prompt or dialog. Every message shows in both sessions' recent steps.
 
 Messages not yet read are kept in `<home>/mailbox.json`, so a restart (for example **Update now**)
 doesn't lose them. A recipient that hasn't been seen since the restart gets its notice when its next
@@ -456,6 +457,71 @@ that was already running when you updated Agent Worlds sees the new tools only a
   before it hands out more work.
 - A lead keeps its workers when it `/clear`s; a worker moved with **Continue in** stays on the team.
 - Each start and stop shows in the lead's recent steps.
+
+### A lead that runs for days
+
+Agent Worlds carries the messages and starts the workers. How a lead should work, and what keeps it
+going when you are away, comes from the `lead` skill in
+[agent-skills](https://github.com/AhmedMerza/agent-skills). With both, a lead:
+
+- writes each thing you ask for into `REQUESTS.md`, in your words, and closes it only with proof;
+- keeps `STATE.md`, `DECISIONS.md` and `ROADMAP.md` in one **coordination folder**, so nothing depends on its context;
+- is restarted from those files when its context passes about 300k tokens, and keeps its workers;
+- is woken from outside when it goes silent, by `watchdog.py`, which cron runs every 5 minutes.
+
+Set it up once per machine, after [Quick start](#quick-start):
+
+1. **Install the skills.** The script links them into every agent CLI it finds, so run it again after you install another CLI.
+
+   ```sh
+   git clone https://github.com/AhmedMerza/agent-skills.git ~/agent-skills
+   ~/agent-skills/scripts/install-skills.sh
+   ```
+
+2. **Let leads start workers.** Press `W`, edit the world, tick "Sessions here may start and end their own
+   workers" and set the limit. Under the same dialog choose which agents leads may use.
+
+3. **Make the lead's folder**, one per lead. Not under `/tmp`: a reboot may empty it.
+
+   ```sh
+   mkdir -p ~/leads/shop && chmod 700 ~/leads/shop
+   ```
+
+4. **Start the lead.** Open a Claude Code session in the repo it leads from and say:
+
+   > Use the lead skill in world mode. Your coordination folder is ~/leads/shop. The goal is: …
+
+5. **Start the watchdog.** Needs Python 3.9 or newer. `--repo` is the name of the folder the lead was
+   started in, as its name tag shows it. Try it first; it prints what it would do and changes nothing:
+
+   ```sh
+   python3 ~/agent-skills/skills/lead/scripts/watchdog.py --repo shop --dir ~/leads/shop --dry-run
+   ```
+
+   "nothing to do" is the right answer while the lead works. Then add this line with `crontab -e`:
+
+   ```
+   */5 * * * * python3 $HOME/agent-skills/skills/lead/scripts/watchdog.py --repo shop --dir $HOME/leads/shop >> $HOME/leads/shop/watchdog-cron.log 2>&1
+   ```
+
+It wakes a lead that has been quiet for 45 minutes (`--quiet`), and sends a desktop alert (`notify-send`,
+Linux) if that does not help or if the lead waits on a prompt only you can answer. Everything it does is in
+`~/leads/shop/watchdog.log`. `touch ~/leads/shop/PAUSED` stops it; delete the file to go on. It looks for one lead
+per repo, a Claude Code session that no other session started: with two in the same repo, it follows the newest.
+
+### Set up a second machine the same way
+
+1. Install the [requirements](#requirements) and log in to each agent CLI once (`claude`, `codex`, …).
+2. Follow [Quick start](#quick-start), then the five steps above.
+3. To bring your worlds and settings along, stop the server on the new machine and copy `config.json` from
+   `~/.config/agent-worlds/` on the old one. Repo paths in it are absolute, so clone the repos to the same
+   places or correct the paths; `listen` holds the old machine's own addresses, so correct those too.
+   Don't copy the rest of that folder: the token, password and session files belong to one machine.
+4. To move a running lead, copy its coordination folder too, start a lead there as in step 4, and
+   `touch PAUSED` in the old folder, then end the old lead, so only one is at work.
+
+To check it: start a lead, ask it to start one worker in another repo and report back. The worker should appear with
+"team of <lead>", and its result should reach the lead without you typing anything.
 
 ## Runs: one task, several agents
 
