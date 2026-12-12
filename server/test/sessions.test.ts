@@ -62,7 +62,10 @@ test('createSession: worktree on a new branch, tmux session in it', async () => 
     assert.equal(r.dir, join(`${repo}-worktrees`, r.branch!.replace(/\//g, '-')));
     assert.equal(git(r.dir, 'branch', '--show-current').trim(), r.branch);
     assert.match(r.tmuxSession, /^awtest-awtest-[a-z0-9]+-[0-9a-f]{4}$/);
-    assert.equal(execFileSync('tmux', ['display-message', '-p', '-t', '=' + r.tmuxSession + ':', '#{pane_current_path}']).toString().trim(), r.dir);
+    // tmux answers before the new pane's process has changed into its folder, so right away this can name the tmux server's
+    const at = () => execFileSync('tmux', ['display-message', '-p', '-t', '=' + r.tmuxSession + ':', '#{pane_current_path}']).toString().trim();
+    for (let i = 0; i < 40 && at() !== r.dir; i++) await new Promise((ok) => setTimeout(ok, 50));
+    assert.equal(at(), r.dir);
   } finally {
     try { execFileSync('tmux', ['kill-session', '-t', '=' + r.tmuxSession]); } catch { /* already gone */ }
   }

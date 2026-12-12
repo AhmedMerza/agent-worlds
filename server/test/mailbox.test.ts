@@ -147,6 +147,28 @@ test('/mcp: a session at its prompt with background work or a wake-up still pend
   assert.deepEqual(typed.map(([p]) => p).filter((p) => p === '%7' || p === '%8'), ['%7', '%8'], 'each told once');
 });
 
+test('/mcp: a turn that ended on a question still gets its mail, once you had time to answer', async () => {
+  const L = 'abcd9999-0000', P = 'abce9999-0000';
+  for (const [id, pane] of [[L, '%10'], [P, '%11']]) { await hook(ev.start, id, pane); await rpc(pane, 'initialize', {}); await hook(ev.prompt, id, pane); }
+  await hook({ ...ev.stop, last_assistant_message: 'Merged.\nWhich phone should get the test build?' }, L, '%10');
+  typed.length = 0;
+  const told = () => typed.filter(([pane]) => pane === '%10').length;
+  await tool('%11', 'aw_send', { to: 'abcd9999', text: 'the fix is done' });
+  await app.deliverMail();
+  assert.equal(told(), 0, 'not typed over an answer you may be writing');
+  app.store.sessions.get(L)!.waitingSince! -= 2 * 60_000;
+  await app.deliverMail();
+  assert.equal(told(), 1, 'told although nobody answered');
+
+  // A native prompt is open on screen: Enter would answer it
+  await hook(ev.prompt, L, '%10');
+  await hook({ ...ev.stop, hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Pick one' }, L, '%10');
+  app.store.sessions.get(L)!.waitingSince! -= 60 * 60_000;
+  await tool('%11', 'aw_send', { to: 'abcd9999', text: 'another' });
+  await app.deliverMail();
+  assert.equal(told(), 1, 'never typed into an open dialog');
+});
+
 const BIN = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../bin');
 const bridge = (env: Record<string, string>, stdin: string) => new Promise<string>((ok) => {
   const p = execFile(join(BIN, 'aw-mcp'), ['codex'], { env: { PATH: process.env.PATH!, HOME: '/nonexistent', ...env } }, (_e, out) => ok(String(out)));

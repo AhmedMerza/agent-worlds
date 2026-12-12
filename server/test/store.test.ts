@@ -462,6 +462,23 @@ test('compacting: at the desks while it runs; /compact by hand ends idle, an aut
   assert.equal(view().busy, null);
 });
 
+test('an automatic compaction while idle at the prompt puts the session back as it was', async () => {
+  const { store, view } = setup();
+  const compact = async () => { for (const e of ['PreCompact', 'PostCompact']) await store.handle({ ...ev.stop, hook_event_name: e, trigger: 'auto' }, null); };
+  await store.handle({ ...ev.stop, last_assistant_message: 'All merged.' }, null);
+  await compact();
+  assert.equal(view().state, 'done');
+  await store.handle(ev.prompt, null);
+  await store.handle({ ...ev.stop, last_assistant_message: 'Which phone gets the build?' }, null);
+  await compact();
+  assert.equal(view().state, 'waiting');
+  assert.deepEqual(view().card, { kind: 'asking', summary: 'Which phone gets the build?' });
+  await store.handle(ev.prompt, null);
+  await store.handle({ ...ev.stop, session_crons: [{ id: 'c1', schedule: '*/10 * * * *', recurring: true, prompt: 'tick' }] }, null);
+  await compact();
+  assert.equal(view().busy?.kind, 'background');
+});
+
 test('StopFailure becomes an error card; ack goes idle', async () => {
   const { store, view } = setup();
   await store.handle({ ...ev.stop, hook_event_name: 'StopFailure', error: 'rate_limit' }, null);

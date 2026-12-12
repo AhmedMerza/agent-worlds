@@ -128,6 +128,8 @@ function sendHtml(res: ServerResponse, status: number, html: string) {
 
 /** Starts the line typed into a session that has mail; a prompt starting so is not one you typed. */
 const MAIL_NOTICE = '[Agent Worlds]';
+/** A turn that ended on a question still gets its mail, but only after this: until then you may be typing the answer. */
+const ASK_GRACE = 2 * 60_000;
 /** How long mail waits for a recipient that has not come back since a restart. */
 const MAIL_WAITS = 24 * 3600_000;
 /** How long session updates are gathered before going out, so a busy session sends one view, not one per tool call. */
@@ -1653,7 +1655,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   /** Free to read mail: its turn is over, even if background work or a wake-up will bring it back. */
   function atPrompt(s: Session) {
     if (s.state === 'idle' && (launchPending.get(s.id) || (s.task && !s.lastPrompt))) return false; // its launch task has not reached the agent yet
-    return (['idle', 'done', 'error'].includes(s.state) || s.busy?.kind === 'background') && !s.pending.length;
+    if (s.pending.length) return false;
+    // It asked you something in plain text and sits at its prompt. Left out, a lead that ended on "?" never heard from its workers.
+    if (s.state === 'waiting') return s.card?.kind === 'asking' && Date.now() - (s.waitingSince ?? 0) >= ASK_GRACE;
+    return ['idle', 'done', 'error'].includes(s.state) || s.busy?.kind === 'background';
   }
 
   async function deliverPass() {
