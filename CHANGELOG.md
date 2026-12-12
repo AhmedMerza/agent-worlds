@@ -5,6 +5,7 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-12
+- README: how to set up a lead that runs for days (skills, coordination folder, watchdog), and how to set up a second machine the same way.
 - **Mail reaches a session whose last message was a question.** A turn ending in "?" left the session under Needs you, and mail from its workers was never announced until you answered: a lead that asked one question stopped for the night. It is now told after 2 minutes, the time you may need to type an answer. A permission prompt or dialog is still never typed into.
 - A session that Claude compacts by itself while it sits idle goes back to how it was (done, or asking you something). It used to stay "working", which also held back its mail.
 
