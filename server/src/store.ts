@@ -114,10 +114,12 @@ export type Session = {
   promptAt: number;
   /** A background wait gives up at `at` and shows `summary` as done. */
   busyEnd: { at: number; summary: string | null } | null;
+  /** How it sat at its prompt when an automatic compaction began there; null when one began mid-turn. */
+  resting: Pick<Session, 'state' | 'waitingSince' | 'card' | 'busy' | 'busyEnd' | 'now'> | null;
   /** Since your last prompt Claude started background work (a background helper or command, a monitor) that can bring it back. */
   launched: boolean;
 };
-const INTERNAL = ['pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
+const INTERNAL = ['resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
 
 export type Deps = {
   repoInfo: (cwd: string) => Promise<RepoInfo>;
@@ -388,7 +390,7 @@ export class Store {
       parent: this.deps.parents?.get(id) ?? prior?.parent ?? null,
       ...(prior?.setup ? { setup: prior.setup } : {}),
       state: 'idle', waitingSince: null, task: null, lastPrompt: null, now: 'Started',
-      log: [], helpers: [], card: null, busy: null, busyEnd: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
+      log: [], helpers: [], card: null, busy: null, busyEnd: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
       changes: null, viewed: prior && prior.cwd === cwd ? prior.viewed : {},
       startedAt: t, updatedAt: t,
       pending: [], top: info.top ?? cwd, reviewTop: null, workDir: null, baseSha: info.head ?? null, taskSure: false, catchupSig: null, branchAt: 0, branchTimer: null, model: null, transcriptPath: null, logPath: null, tests: null, testing: new Set(), launched: false, hookAt: t, promptAt: t,
@@ -604,6 +606,8 @@ export class Store {
       case 'Notification': {
         const type = p.notification_type;
         if (typeof p.message === 'string') this.log(s, p.message);
+        // A dialog is open now, so the plain question before it no longer describes what the terminal waits on
+        if ((type === 'permission_prompt' || type === 'elicitation_dialog') && s.card?.kind === 'asking') s.card = null;
         if ((type === 'permission_prompt' || type === 'elicitation_dialog' || type === 'agent_needs_input') && s.state !== 'waiting') {
           s.state = 'waiting'; s.waitingSince = this.now();
           if (typeof p.message === 'string') s.now = oneLine(p.message, 120) ?? s.now;
@@ -659,13 +663,17 @@ export class Store {
         this.afterPending(s, 'idle');
         break;
       case 'PreCompact':
+        // Claude also compacts by itself while idle at its prompt ("idleCompaction"): no turn follows to set the state again.
+        s.resting = p.trigger === 'auto' && (['idle', 'done', 'error', 'waiting'].includes(s.state) || s.busy?.kind === 'background')
+          ? { state: s.state, waitingSince: s.waitingSince, card: s.card, busy: s.busy, busyEnd: s.busyEnd, now: s.now } : null;
         s.state = 'working'; s.waitingSince = null; s.card = null; s.now = 'Compacting…';
         s.busy = { kind: 'compact' }; s.busyEnd = null;
         break;
       case 'PostCompact':
         if (s.busy?.kind !== 'compact') break;
         s.busy = null; s.now = 'Compacted';
-        // /compact by hand returns to the prompt; an automatic one carries on with the turn
+        // /compact by hand returns to the prompt; an automatic one carries on with the turn, or goes back to how it sat idle
+        if (s.resting) { Object.assign(s, s.resting); s.resting = null; break; }
         if (p.trigger === 'manual') this.afterPending(s, 'idle');
         break;
       case 'StopFailure': {
