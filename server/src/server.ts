@@ -24,7 +24,7 @@ import { phoneAddresses, Pairing, detectFirewall, type Address } from './phone.t
 import { Password, LoginLimiter, Tunnel, AccessLog, findCloudflared, installCloudflared, cloudflaredAsset } from './remote.ts';
 import { history, kimiHistory, kimiSessionDir, kimiState, kimiLastPrompt, codexHistory, codexSession, codexModels, findTranscript, inRepo, scanClaude, scanAgents, transcriptSummary, codexTurn, codexFullAccess, geminiLastPrompt, SESSION_ID_RE, type AgentProc, type AgentHomes } from './history.ts';
 import { writeHandoff } from './handoff.ts';
-import { readHead, readTail, conversation, codexConversation, midTurn } from './transcript.ts';
+import { readHead, readTail, conversation, codexConversation, midTurn, lastReply } from './transcript.ts';
 import { chmodSync, existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { watchCode, prepareRestart } from './update.ts';
@@ -230,7 +230,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   /** Successful Stop hooks wait here until their HTTP response has finished before their pane is closed. */
   const pendingCompletions = new Map<string, { session: Session; result: string | null }>();
   /** Successful workers retained until their result can be delivered to a stable lead and their pane closes. */
-  const completedWorkers = new Map<string, { session: Session; result: string | null; sent?: boolean }>();
+  const completedWorkers = new Map<string, { session: Session; result: string | null; sent?: boolean; adopted?: boolean }>();
   /**
    * The agy session a conversation it has not seen is a subagent of (agy runs each subagent as a conversation of its
    * own, in the same pane). Its invoke_subagent calls count the subagents still to start (agyPending: the hook runs
@@ -352,6 +352,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         void retireCompletedWorker(s, result);
       }
     },
+    // A long build or soak can outlast BUSY_TTL, and ending the worker would kill it: keep it, tell its lead.
+    onTimedOut: (s, result) => {
+      opts.deps?.onTimedOut?.(s, result);
+      if (s.parent) { swept.set(s.id, 'done'); timeouts.set(s.id, result); }
+    },
   }, broadcast);
   insights = new Insights(store, cfg.claudeBin, { summarise: opts.summarise, contextLimit: cfg.contextLimit });
   const allRepos = () => cfg.worlds.flatMap((w) => w.repos);
@@ -429,12 +434,16 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     const s = store.sessions.get(p.sessionId!);
     if (!s) return;
     s.now = 'Picked up again after a server restart';
+    let ended: string | null = null; // the reply that ended its last turn
     if (transcript) {
-      if (midTurn(await readTail(transcript, 65536).catch(() => []))) s.state = 'working';
+      const tail = await readTail(transcript, 65536).catch(() => []);
+      if (midTurn(tail)) s.state = 'working';
+      else ended = lastReply(tail);
       s.lastPrompt = (await transcriptSummary(transcript)).lastPrompt ?? s.lastPrompt;
     } else if (p.agent === 'codex' && p.log) {
       const t = await codexTurn(p.log);
       if (t.working) s.state = 'working';
+      else ended = t.last ?? null;
       s.lastPrompt = t.lastPrompt ?? s.lastPrompt;
     } else if (p.agent === 'kimi' && p.log) {
       s.lastPrompt = (await kimiLastPrompt(p.log)) ?? s.lastPrompt;
@@ -443,6 +452,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     } else if (p.agent === 'agy') {
       s.lastPrompt = p.prompt ?? s.lastPrompt;
     }
+    // A worker whose task ended before the restart: done (retired by the next tick) or waiting on its question.
+    if (s.parent && ended !== null && s.state !== 'working' && store.endTurn(s, ended)) completedWorkers.set(s.id, { session: s, result: ended, adopted: true });
     store.push(s);
   }
   // Setup runs in the terminal, independently of this server. Read its small status files after a restart too.
@@ -670,14 +681,16 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       let out: string;
       try { out = await reply; } catch (e) { return send(res, 400, { error: (e as Error).message }); }
       const completedId = body.hook_event_name === 'Stop' && typeof body.session_id === 'string' ? body.session_id : null;
-      if (res.destroyed) return;
-      if (completedId) res.once('finish', () => {
-        const completed = pendingCompletions.get(completedId);
+      // Once the response is out, or the connection is gone (it never finishes then): retire a completed worker.
+      const settle = () => {
+        const completed = completedId && pendingCompletions.get(completedId);
         if (!completed) return;
         pendingCompletions.delete(completedId);
         completedWorkers.set(completedId, completed);
         void retireCompletedWorker(completed.session, completed.result);
-      });
+      };
+      if (res.destroyed) return settle();
+      if (completedId) { res.once('finish', settle); res.once('close', settle); }
       // agy takes Gemini's reply to a held tool
       if (held) out = toGemini(out);
       else if (agent === 'agy') out = toAgy(event, agyCwd, agyDir);
@@ -1485,18 +1498,20 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   /** Preserve a one-task worker's result for its lead, then retire it and free its spawn slot. */
   async function retireCompletedWorker(s: Session, result: string | null) {
     if (store.sessions.get(s.id) !== s || !s.parent || s.state !== 'done') { completedWorkers.delete(s.id); return; }
+    swept.set(s.id, 'done'); // this done spell is handled: the sweep must not queue (and resend) it again
     if (retiring.has(s.id)) return;
     if ([...runs.values()].some((r) => isRunSession(r, s))) { completedWorkers.delete(s.id); return; }
     if (mailbox.hasUnread(s.id)) return;
     const lead = store.sessions.get(s.parent);
-    if (!lead) { completedWorkers.delete(s.id); return; } // keep the done card without a recipient
+    if (!lead) return; // keep the done card, and retry if its lead comes back
     if (retiring.has(lead.id) || ending.has(lead.id)) return; // retry after its end attempt settles
     retiring.add(s.id);
     try {
+      const completed = completedWorkers.get(s.id);
       const heading = `${label(s)} finished its task.`;
       const body = result?.trim() || 'It did not provide a final summary.';
-      const completed = completedWorkers.get(s.id);
-      if (!completed?.sent) {
+      // After a restart the result may already sit unread in its lead's inbox: don't send it twice.
+      if (!completed?.sent && !(completed?.adopted && mailbox.hasUnreadSystem(s.parent, s.id))) {
         const queued = mailbox.sendSystem(s.id, s.parent, `${heading}\n\n${body}`.slice(0, 10_000));
         if (typeof queued === 'string') return; // keep the result on its worker card until the lead makes room
         if (completed) completed.sent = true;
@@ -1514,6 +1529,38 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     } finally {
       retiring.delete(s.id);
       retryCompletedChildren(s.id);
+    }
+  }
+  /** Workers whose current done or asking spell has been handled: id → that state. */
+  const swept = new Map<string, Session['state']>();
+  /** Workers whose background work timed out, with their last message, until their lead is told. */
+  const timeouts = new Map<string, string | null>();
+  /**
+   * Workers reach done without onCompleted too (an Agent Worlds restart losing completedWorkers): queue those for
+   * retirement. Tell the lead, once, about a worker waiting on a question or whose background work timed out.
+   */
+  function sweepWorkers() {
+    for (const [id, st] of swept) if (store.sessions.get(id)?.state !== st) swept.delete(id);
+    for (const [id, result] of timeouts) {
+      const s = store.sessions.get(id);
+      if (!s?.parent || s.state !== 'done') { timeouts.delete(id); continue; }
+      if (!store.sessions.get(s.parent)) continue;
+      const mins = Math.round((Date.now() - s.hookAt) / 60_000);
+      const text = `${label(s)}: its background work has not reported for ${mins} min. Its last message:\n\n${result?.trim() || '(none)'}\n\nStop it with aw_stop if it is stuck.`;
+      if (typeof mailbox.send(id, s.parent, text.slice(0, 10_000)) !== 'string') timeouts.delete(id); // else retry next tick
+    }
+    for (const s of store.sessions.values()) {
+      if (!s.parent || swept.has(s.id) || completedWorkers.has(s.id) || pendingCompletions.has(s.id)) continue;
+      if (s.state === 'done') completedWorkers.set(s.id, { session: s, result: s.card?.kind === 'done' ? s.card.summary : null });
+      else if (s.state === 'waiting' && s.card?.kind === 'asking') {
+        const lead = store.sessions.get(s.parent);
+        if (!lead) continue;
+        // Ordinary mail, not a system notice: it must not stop the lead from ending.
+        const sent = mailbox.send(s.id, s.parent, `${label(s)} is waiting for an answer to its question:\n\n${s.card.summary ?? ''}\n\nAnswer with aw_send to ${s.id}.`);
+        if (typeof sent === 'string') continue; // try again next tick
+        swept.set(s.id, 'waiting');
+        store.log(lead, `${label(s)} is waiting on a question: ${s.card.summary ?? ''}`); store.push(lead);
+      }
     }
   }
   function retryCompletedChildren(parent: string) {
@@ -1650,6 +1697,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (delivering) return;
     delivering = true;
     try {
+      sweepWorkers();
       for (const completed of [...completedWorkers.values()]) await retireCompletedWorker(completed.session, completed.result);
       await deliverPass();
     } finally { delivering = false; }

@@ -452,12 +452,13 @@ export function scanClaude(procRoot: string, projectsDir: string, uid = process.
 }
 
 /** Whether Codex is mid-turn, and its last prompt, from its rollout log's tail (no hook tells us either). */
-export async function codexTurn(path: string): Promise<{ working: boolean; lastPrompt: string | null }> {
+export async function codexTurn(path: string): Promise<{ working: boolean; lastPrompt: string | null; last?: string | null }> {
   try {
     const tail = await readTail(path, 64 * 1024);
     const turn = tail.findLast((e) => e.type === 'event_msg' && ['task_started', 'task_complete', 'turn_aborted'].includes(e.payload?.type));
     const typed = tail.findLast((e) => e.type === 'event_msg' && e.payload?.type === 'user_message' && typeof e.payload.message === 'string');
-    return { working: turn?.payload?.type === 'task_started', lastPrompt: typed ? oneLine(typed.payload.message) : null };
+    const done = turn?.payload?.type === 'task_complete' && !turn.payload.error && typeof turn.payload.last_agent_message === 'string';
+    return { working: turn?.payload?.type === 'task_started', lastPrompt: typed ? oneLine(typed.payload.message) : null, last: done ? turn.payload.last_agent_message : null };
   } catch { return { working: false, lastPrompt: null }; }
 }
 
