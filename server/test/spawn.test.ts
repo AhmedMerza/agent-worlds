@@ -228,22 +228,23 @@ async function workerWorld(prefix: string) {
   return { server, port, hk, call, stopped, spawn, hooks };
 }
 
-test('a worker whose background work times out is retired, and its lead gets the whole result once', async () => {
+test('a worker whose background work times out is kept, and its lead is told once with the whole message', async () => {
   const { server, call, stopped, spawn } = await workerWorld('aw-spawn-sweep-');
   try {
-    const pane = await spawn('sweep-worker');
-    // Its background work never reported back: checkBusy marks it done after BUSY_TTL.
+    await spawn('sweep-worker');
+    // Its background work never reported back: checkBusy shows it done after BUSY_TTL.
     const w = server.store.sessions.get('sweep-worker')!;
     w.busyEnd = { at: 0, summary: 'Background result', result: 'Background result\n\nwith its details' };
     server.store.checkBusy();
     assert.equal(w.state, 'done');
     await server.deliverMail();
-    assert.deepEqual(stopped, [pane], 'the done worker is retired');
-    assert.equal(server.store.sessions.has('sweep-worker'), false);
     await server.deliverMail();
+    assert.deepEqual(stopped, [], 'a long build may still be running: the worker is not ended');
+    assert.equal(server.store.sessions.get('sweep-worker'), w);
     const inbox = (await call('%80', 'aw_inbox')).content[0].text;
-    assert.equal(inbox.match(/stopped reporting/g)?.length, 1, inbox);
+    assert.equal(inbox.match(/has not reported for/g)?.length, 1, inbox);
     assert.match(inbox, /with its details/, 'the whole message, not its one-line card');
+    assert.doesNotMatch(inbox, /finished its task/);
   } finally { await server.close(); }
 });
 

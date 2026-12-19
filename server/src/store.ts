@@ -143,7 +143,9 @@ export type Deps = {
   /** Called after every handled event, for derived data (catch-up, context, review). */
   onEvent?: (s: Session, ev: string, p: Record<string, unknown>) => void;
   /** A turn definitely completed successfully, either through its Stop hook or Codex rollout fallback. */
-  onCompleted?: (s: Session, result: string | null, source: 'hook' | 'poll' | 'timeout') => void;
+  onCompleted?: (s: Session, result: string | null, source: 'hook' | 'poll') => void;
+  /** Background work never reported back: shown as done, but not proof the task completed. */
+  onTimedOut?: (s: Session, result: string | null) => void;
   now?: () => number;
 };
 
@@ -824,7 +826,7 @@ export class Store {
       const result = s.busyEnd.result;
       s.busy = null; s.busyEnd = null;
       this.push(s);
-      this.deps.onCompleted?.(s, result, 'timeout');
+      this.deps.onTimedOut?.(s, result);
     }
   }
 

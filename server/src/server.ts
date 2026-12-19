@@ -230,7 +230,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   /** Successful Stop hooks wait here until their HTTP response has finished before their pane is closed. */
   const pendingCompletions = new Map<string, { session: Session; result: string | null }>();
   /** Successful workers retained until their result can be delivered to a stable lead and their pane closes. */
-  const completedWorkers = new Map<string, { session: Session; result: string | null; sent?: boolean; timedOut?: boolean; adopted?: boolean }>();
+  const completedWorkers = new Map<string, { session: Session; result: string | null; sent?: boolean; adopted?: boolean }>();
   /**
    * The agy session a conversation it has not seen is a subagent of (agy runs each subagent as a conversation of its
    * own, in the same pane). Its invoke_subagent calls count the subagents still to start (agyPending: the hook runs
@@ -348,9 +348,14 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       opts.deps?.onCompleted?.(s, result, source);
       if (source === 'hook') pendingCompletions.set(s.id, { session: s, result });
       else {
-        completedWorkers.set(s.id, { session: s, result, ...(source === 'timeout' ? { timedOut: true } : {}) });
+        completedWorkers.set(s.id, { session: s, result });
         void retireCompletedWorker(s, result);
       }
+    },
+    // A long build or soak can outlast BUSY_TTL, and ending the worker would kill it: keep it, tell its lead.
+    onTimedOut: (s, result) => {
+      opts.deps?.onTimedOut?.(s, result);
+      if (s.parent) { swept.set(s.id, 'done'); timeouts.set(s.id, result); }
     },
   }, broadcast);
   insights = new Insights(store, cfg.claudeBin, { summarise: opts.summarise, contextLimit: cfg.contextLimit });
@@ -1502,7 +1507,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     retiring.add(s.id);
     try {
       const completed = completedWorkers.get(s.id);
-      const heading = completed?.timedOut ? `${label(s)} stopped reporting: its background work timed out.` : `${label(s)} finished its task.`;
+      const heading = `${label(s)} finished its task.`;
       const body = result?.trim() || 'It did not provide a final summary.';
       // After a restart the result may already sit unread in its lead's inbox: don't send it twice.
       if (!completed?.sent && !(completed?.adopted && mailbox.hasUnreadSystem(s.parent, s.id))) {
@@ -1527,12 +1532,22 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   }
   /** Workers whose current done or asking spell has been handled: id → that state. */
   const swept = new Map<string, Session['state']>();
+  /** Workers whose background work timed out, with their last message, until their lead is told. */
+  const timeouts = new Map<string, string | null>();
   /**
-   * Workers reach done without onCompleted too (background work timing out, an Agent Worlds restart losing
-   * completedWorkers): queue those for retirement. Tell the lead, once, about a worker waiting on a question.
+   * Workers reach done without onCompleted too (an Agent Worlds restart losing completedWorkers): queue those for
+   * retirement. Tell the lead, once, about a worker waiting on a question or whose background work timed out.
    */
   function sweepWorkers() {
     for (const [id, st] of swept) if (store.sessions.get(id)?.state !== st) swept.delete(id);
+    for (const [id, result] of timeouts) {
+      const s = store.sessions.get(id);
+      if (!s?.parent || s.state !== 'done') { timeouts.delete(id); continue; }
+      if (!store.sessions.get(s.parent)) continue;
+      const mins = Math.round((Date.now() - s.hookAt) / 60_000);
+      const text = `${label(s)}: its background work has not reported for ${mins} min. Its last message:\n\n${result?.trim() || '(none)'}\n\nStop it with aw_stop if it is stuck.`;
+      if (typeof mailbox.send(id, s.parent, text.slice(0, 10_000)) !== 'string') timeouts.delete(id); // else retry next tick
+    }
     for (const s of store.sessions.values()) {
       if (!s.parent || swept.has(s.id) || completedWorkers.has(s.id) || pendingCompletions.has(s.id)) continue;
       if (s.state === 'done') completedWorkers.set(s.id, { session: s, result: s.card?.kind === 'done' ? s.card.summary : null });

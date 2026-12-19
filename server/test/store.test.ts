@@ -7,7 +7,7 @@ import { ev, QUESTION, tmp } from './fixtures.ts';
 const tick = () => new Promise((r) => setImmediate(r));
 
 /** Fixtures use cwd /work/repo-a; `root` relocates that repo (and a sibling repo-b) for tests that write files. */
-function setup(opts: { clients?: boolean; holdMs?: number; root?: string; userSettingsPath?: string; now?: () => number; placements?: Map<string, string>; onCompleted?: (result: string | null, source: 'hook' | 'poll' | 'timeout') => void } = {}) {
+function setup(opts: { clients?: boolean; holdMs?: number; root?: string; userSettingsPath?: string; now?: () => number; placements?: Map<string, string>; onCompleted?: (result: string | null, source: 'hook' | 'poll') => void } = {}) {
   const emitted: any[] = [];
   const root = opts.root ?? '/work';
   const cfg = parseConfig({
@@ -298,9 +298,9 @@ test('a turn that ends with background work running stays at the desks until it 
   assert.equal(view().busy, null);
 });
 
-test('a background timeout is reported as a timeout, not as a completed turn', async () => {
+test('only a confirmed successful turn emits completion, not a background timeout', async () => {
   let t = 1_000;
-  const completed: [string | null, 'hook' | 'poll' | 'timeout'][] = [];
+  const completed: [string | null, 'hook' | 'poll'][] = [];
   const { store, view } = setup({ now: () => t, onCompleted: (result, source) => completed.push([result, source]) });
   await store.handle(ev.start, '%5');
   await store.handle(ev.prompt, '%5');
@@ -310,11 +310,11 @@ test('a background timeout is reported as a timeout, not as a completed turn', a
   t += 31 * 60_000;
   store.checkBusy();
   assert.equal(view().state, 'done');
-  assert.deepEqual(completed, [['Waiting for the helper', 'timeout']], 'a timeout is not proof that the worker completed its task');
+  assert.deepEqual(completed, [], 'a timeout is not proof that the worker completed its task');
 
   await store.handle(ev.prompt, '%5');
   await store.handle({ ...ev.stop, last_assistant_message: 'Actually finished' }, '%5');
-  assert.deepEqual(completed.at(-1), ['Actually finished', 'hook']);
+  assert.deepEqual(completed, [['Actually finished', 'hook']]);
 });
 
 test('only background work started since your prompt keeps a session at its desk', async () => {
@@ -590,7 +590,7 @@ test('Esc mid-turn (no Stop hook) is read from the transcript; idle_prompt is th
 test('a Codex turn that ends without a hook is read from its rollout log', async () => {
   const { writeFileSync, appendFileSync } = await import('node:fs');
   let t = Date.parse('2026-10-18T10:00:00Z');
-  const completed: [string | null, 'hook' | 'poll' | 'timeout'][] = [];
+  const completed: [string | null, 'hook' | 'poll'][] = [];
   const { store, view } = setup({ now: () => t, onCompleted: (result, source) => completed.push([result, source]) });
   const log = `${tmp('awcodex-')}/rollout.jsonl`;
   const entry = (payload: object, at: number) => JSON.stringify({ timestamp: new Date(at).toISOString(), type: 'event_msg', payload }) + '\n';
