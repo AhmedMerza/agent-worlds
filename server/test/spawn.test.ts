@@ -196,6 +196,94 @@ test('a finished one-task worker reports its result, ends, and frees its place',
   } finally { await server.close(); }
 });
 
+/** A server with one lead (pane %80) that spawns one-task workers; endPane always succeeds. */
+async function workerWorld(prefix: string) {
+  const cfg = { ...parseConfig({ worlds: [{ id: 'w', name: 'W', repos: ['/work/x'], leadSpawn: true, maxSpawned: 3 }] }), port: 0 };
+  const stopped: string[] = [];
+  let launches = 0;
+  const hooks: { onCompleted?: (id: string) => void } = {};
+  const server = startServer(cfg, TOKEN, {
+    home: tmp(prefix), spawnIdMs: 30,
+    deps: { onCompleted: (s) => hooks.onCompleted?.(s.id), repoInfo: async (cwd: string) => ({ repo: cwd, branch: 'main', worktree: false }), branchOf: async () => 'main', tmuxSessionOf: async () => 'awtest-fake' },
+    createSession: (async (o: any) => ({ tmuxSession: `awtest-sweep-${++launches}`, dir: o.repo, branch: null, pane: `%${80 + launches}` })) as any,
+    typeInto: async () => true,
+    endPane: async (pane) => { stopped.push(pane); return null; },
+  });
+  await server.listen();
+  const port = (server.server.address() as { port: number }).port;
+  const url = `http://127.0.0.1:${port}`;
+  const hk = (body: object, id: string, pane: string) => fetch(`${url}/api/hook`, { method: 'POST', headers: { ...H, 'x-aw-pane': pane }, body: JSON.stringify({ ...body, session_id: id, cwd: '/work/x' }) });
+  const call = async (pane: string, name: string, args: object = {}) => ((await (await fetch(`${url}/mcp`, { method: 'POST', headers: { ...H, 'x-aw-pane': pane }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()) as any).result;
+  await hk(ev.start, 'sweep-lead', '%80');
+  /** Spawn a worker and bring it up under `id`; returns its pane. */
+  const spawn = async (id: string) => {
+    const before = launches;
+    const spawned = call('%80', 'aw_spawn', { folder: 'x', task: `task for ${id}` });
+    for (let i = 0; i < 40 && launches === before; i++) await new Promise((r) => setTimeout(r, 5));
+    const pane = `%${80 + launches}`;
+    await hk(ev.start, id, pane);
+    assert.equal((await spawned).isError, undefined);
+    return pane;
+  };
+  return { server, port, hk, call, stopped, spawn, hooks };
+}
+
+test('a worker whose background work times out is kept, and its lead is told once with the whole message', async () => {
+  const { server, call, stopped, spawn } = await workerWorld('aw-spawn-sweep-');
+  try {
+    await spawn('sweep-worker');
+    // Its background work never reported back: checkBusy shows it done after BUSY_TTL.
+    const w = server.store.sessions.get('sweep-worker')!;
+    w.busyEnd = { at: 0, summary: 'Background result', result: 'Background result\n\nwith its details' };
+    server.store.checkBusy();
+    assert.equal(w.state, 'done');
+    await server.deliverMail();
+    await server.deliverMail();
+    assert.deepEqual(stopped, [], 'a long build may still be running: the worker is not ended');
+    assert.equal(server.store.sessions.get('sweep-worker'), w);
+    const inbox = (await call('%80', 'aw_inbox')).content[0].text;
+    assert.equal(inbox.match(/has not reported for/g)?.length, 1, inbox);
+    assert.match(inbox, /with its details/, 'the whole message, not its one-line card');
+    assert.doesNotMatch(inbox, /finished its task/);
+  } finally { await server.close(); }
+});
+
+test('a worker that ends on a question tells its lead agent, once per question', async () => {
+  const { server, hk, call, stopped, spawn } = await workerWorld('aw-spawn-ask-');
+  try {
+    const pane = await spawn('ask-worker');
+    await hk({ ...ev.stop, last_assistant_message: 'Two ways to do it.\nShould I use A or B?' }, 'ask-worker', pane);
+    assert.equal(server.store.sessions.get('ask-worker')?.state, 'waiting');
+    await server.deliverMail();
+    await server.deliverMail();
+    const inbox = (await call('%80', 'aw_inbox')).content[0].text;
+    assert.equal(inbox.match(/waiting for an answer/g)?.length, 1, inbox);
+    assert.match(inbox, /Should I use A or B\?/);
+    assert.deepEqual(stopped, [], 'a waiting worker is not ended');
+  } finally { await server.close(); }
+});
+
+test('a worker whose Stop hook connection closes before the response is still retired', async () => {
+  const { server, port, stopped, spawn, hooks } = await workerWorld('aw-spawn-close-');
+  try {
+    const pane = await spawn('gone-worker');
+    const { connect } = await import('node:net');
+    let conn: import('node:net').Socket | null = null;
+    server.server.once('connection', (c) => { conn = c; });
+    const sock = connect(port, '127.0.0.1');
+    sock.on('error', () => {});
+    await new Promise((r) => sock.once('connect', r));
+    for (let i = 0; i < 40 && !conn; i++) await new Promise((r) => setImmediate(r));
+    // The connection drops while the Stop hook is handled: its response never finishes.
+    hooks.onCompleted = (id) => { if (id === 'gone-worker') conn!.destroy(); };
+    const body = JSON.stringify({ ...ev.stop, last_assistant_message: 'All done.', session_id: 'gone-worker', cwd: '/work/x' });
+    sock.write(`POST /api/hook HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\nx-aw-token: ${TOKEN}\r\nx-aw-pane: ${pane}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    for (let i = 0; i < 40 && !stopped.length; i++) { await new Promise((r) => setTimeout(r, 10)); await server.deliverMail(); }
+    assert.equal(server.store.sessions.get('gone-worker')?.state ?? 'retired', 'retired');
+    assert.deepEqual(stopped, [pane]);
+  } finally { await server.close(); }
+});
+
 test('a child finishing while its parent ends keeps its result card', async () => {
   const cfg = { ...parseConfig({ worlds: [{ id: 'w', name: 'W', repos: ['/work/x'], leadSpawn: true, maxSpawned: 6 }] }), port: 0 };
   let launches = 0, parentEnding = false, failHeldEnd = false, heldPane = '%71', releaseParent!: () => void;

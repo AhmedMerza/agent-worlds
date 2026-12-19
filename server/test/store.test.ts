@@ -629,6 +629,14 @@ test('a Codex turn that ends without a hook is read from its rollout log', async
   assert.equal(view().state, 'done');
   assert.equal(view().card.summary, 'All set.');
   assert.deepEqual(completed, [['All set.', 'poll']], 'only a successful fallback completion is reported');
+  // a turn that ended on a question waits for an answer, as a Claude Stop does: not done, not completed
+  await prompt();
+  appendFileSync(log, entry({ type: 'task_started' }, t) + entry({ type: 'task_complete', last_agent_message: 'Found two options.\nShould I use A or B?' }, t + 1000));
+  t += 7_000;
+  await store.checkInterrupts();
+  assert.equal(view().state, 'waiting');
+  assert.deepEqual(view().card, { kind: 'asking', summary: 'Should I use A or B?' });
+  assert.equal(completed.length, 1, 'a question is not reported as a finished task');
 });
 
 test('moving one session to another world: its repo stays, /clear keeps the move, moving back clears it', async () => {

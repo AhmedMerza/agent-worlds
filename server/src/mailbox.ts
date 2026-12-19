@@ -104,8 +104,8 @@ export class Mailbox {
     return this.messages.some((m) => m.to === to && !m.read);
   }
 
-  hasUnreadSystem(to: string): boolean {
-    return this.messages.some((m) => m.to === to && !m.read && m.system === true);
+  hasUnreadSystem(to: string, from?: string): boolean {
+    return this.messages.some((m) => m.to === to && !m.read && m.system === true && (from === undefined || m.from === from));
   }
 
   /** Unread messages `to` has not been told about yet. */

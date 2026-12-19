@@ -113,7 +113,7 @@ export type Session = {
   /** When you last prompted it: a transcript interrupt marker older than this is from an earlier turn. */
   promptAt: number;
   /** A background wait gives up at `at` and shows `summary` as done. */
-  busyEnd: { at: number; summary: string | null } | null;
+  busyEnd: { at: number; summary: string | null; result: string | null } | null;
   /** How it sat at its prompt when an automatic compaction began there; null when one began mid-turn. */
   resting: Pick<Session, 'state' | 'waitingSince' | 'card' | 'busy' | 'busyEnd' | 'now'> | null;
   /** Since your last prompt Claude started background work (a background helper or command, a monitor) that can bring it back. */
@@ -144,6 +144,8 @@ export type Deps = {
   onEvent?: (s: Session, ev: string, p: Record<string, unknown>) => void;
   /** A turn definitely completed successfully, either through its Stop hook or Codex rollout fallback. */
   onCompleted?: (s: Session, result: string | null, source: 'hook' | 'poll') => void;
+  /** Background work never reported back: shown as done, but not proof the task completed. */
+  onTimedOut?: (s: Session, result: string | null) => void;
   now?: () => number;
 };
 
@@ -626,14 +628,7 @@ export class Store {
         s.testing.clear();
         this.refreshBranch(s);
         s.busy = null; s.busyEnd = null;
-        if (typeof p.last_assistant_message === 'string' && p.last_assistant_message.trim().endsWith('?')) {
-          // The turn ended on a question: the session is waiting for an answer, not finished.
-          s.state = 'waiting'; s.waitingSince ??= this.now(); s.now = 'Asked you a question';
-          // the question is what matters, and it is the last line of the message
-          const lines = p.last_assistant_message.split('\n').map((l) => l.trim()).filter(Boolean);
-          s.card = { kind: 'asking', summary: oneLine(lines.at(-1)) };
-          break;
-        }
+        if (this.asked(s, p.last_assistant_message)) break;
         // Background work runs on, or a wake-up is scheduled: Claude comes back by itself, so it is still at its desk.
         // A background helper always reports back, whichever turn started it: the turn Claude Code opens to deliver one
         // helper's result fires UserPromptSubmit too, and must not forget the helpers still running. A shell or monitor
@@ -649,7 +644,7 @@ export class Store {
           const t = this.now(), nextAt = nextWake(crons, t);
           s.state = 'working'; s.waitingSince = null; s.card = null;
           s.busy = { kind: 'background', tasks, nextAt };
-          s.busyEnd = { at: Math.max(tasks || !nextAt ? t + BUSY_TTL : 0, nextAt ? nextAt + WAKE_GRACE : 0), summary: oneLine(p.last_assistant_message) };
+          s.busyEnd = { at: Math.max(tasks || !nextAt ? t + BUSY_TTL : 0, nextAt ? nextAt + WAKE_GRACE : 0), summary: oneLine(p.last_assistant_message), result: typeof p.last_assistant_message === 'string' ? p.last_assistant_message : null };
           s.now = tasks ? `Waiting on ${tasks} background task${tasks > 1 ? 's' : ''}` : 'Scheduled to come back';
           break;
         }
@@ -803,6 +798,24 @@ export class Store {
     }
   }
 
+  /** A turn that ended on a question leaves the session waiting for an answer, not finished. */
+  private asked(s: Session, message: unknown) {
+    if (typeof message !== 'string' || !message.trim().endsWith('?')) return false;
+    s.state = 'waiting'; s.waitingSince ??= this.now(); s.now = 'Asked you a question';
+    // the question is what matters, and it is the last line of the message
+    const lines = message.split('\n').map((l) => l.trim()).filter(Boolean);
+    s.card = { kind: 'asking', summary: oneLine(lines.at(-1)) };
+    return true;
+  }
+
+  /** A finished turn: waiting if it ended on a question, else done with its last message (true). */
+  endTurn(s: Session, message: unknown) {
+    if (this.asked(s, message)) return false;
+    s.state = 'done'; s.now = 'Done'; s.waitingSince = null;
+    s.card = { kind: 'done', summary: oneLine(message), review: null };
+    return true;
+  }
+
   /** Background work that never reported back: show the turn as done after all. */
   checkBusy() {
     const t = this.now();
@@ -810,8 +823,10 @@ export class Store {
       if (!s.busyEnd || t < s.busyEnd.at) continue;
       s.state = 'done'; s.now = 'Done'; s.waitingSince = null;
       s.card = { kind: 'done', summary: s.busyEnd.summary, review: null };
+      const result = s.busyEnd.result;
       s.busy = null; s.busyEnd = null;
       this.push(s);
+      this.deps.onTimedOut?.(s, result);
     }
   }
 
@@ -907,9 +922,7 @@ export class Store {
       s.state = 'error'; s.now = msg;
       s.card = { kind: 'error', summary: msg };
       this.log(s, `Error: ${msg}`);
-    } else {
-      s.state = 'done'; s.now = 'Done';
-      s.card = { kind: 'done', summary: oneLine(p.last_agent_message), review: null };
+    } else if (this.endTurn(s, p.last_agent_message)) {
       this.deps.onCompleted?.(s, typeof p.last_agent_message === 'string' ? p.last_agent_message : null, 'poll');
     }
     this.push(s);

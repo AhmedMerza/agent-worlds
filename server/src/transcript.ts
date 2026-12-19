@@ -66,6 +66,12 @@ export function midTurn(entries: Entry[]): boolean {
   return userPrompt(e) !== null || has('tool_result') || skill;
 }
 
+/** The agent's reply that ended its last turn, if the transcript ends on one. */
+export function lastReply(entries: Entry[]): string | null {
+  const e = entries.findLast((x) => x.type === 'user' || x.type === 'assistant');
+  return e?.type === 'assistant' && !midTurn(entries) ? textOf(e.message?.content).trim() || null : null;
+}
+
 export const firstPrompt = (entries: Entry[]): string | null => {
   for (const e of entries) { const p = userPrompt(e); if (p) return p; }
   return null;
