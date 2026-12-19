@@ -449,6 +449,40 @@ test('server restart: our own sessions in tmux are taken back, not shown as ghos
   } finally { await app.close(); }
 });
 
+test('server restart: a worker that finished before it is retired, and its unread result is not sent again', async () => {
+  const root = tmp();
+  const repo = join(root, 'repo-a');
+  mkdirSync(repo);
+  const { dir, b } = projects(root, repo);
+  const { appendFileSync } = await import('node:fs');
+  appendFileSync(findTranscript(dir, b)!, line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Finished: the page is built.' }] } })); // its turn is over
+  const LEAD = 'lead-0000-restart';
+  writeFileSync(join(root, 'parents.json'), JSON.stringify({ [b]: LEAD }));
+  // the result went out before the restart, but the lead has not read it yet
+  writeFileSync(join(root, 'mailbox.json'), JSON.stringify([{ id: 1, from: b, to: LEAD, text: 'finished its task. (before the restart)', at: 1, notified: true, read: false, system: true }]));
+  const proc = fakeProc(root, [{ pid: 311, argv: ['claude', '--resume', b], env: { AGENT_WORLDS_HOME: root, TMUX_PANE: '%31' }, cwd: repo }]);
+  const cfg = { ...parseConfig({ worlds: [{ id: 'web', name: 'Web', repos: [repo] }], claudeProjectsDir: dir }), port: 0 };
+  const stopped: string[] = [];
+  const app = startServer(cfg, 'i'.repeat(64), {
+    home: root, procRoot: proc,
+    deps: { repoInfo: async (cwd: string) => ({ repo: cwd, branch: 'main', worktree: false, top: cwd }), branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-repo-a-1' },
+    typeInto: async () => true,
+    endPane: async (pane: string) => { stopped.push(pane); return null; },
+  });
+  await app.listen();
+  try {
+    await app.store.handle({ ...ev.start, session_id: LEAD, cwd: repo }, '%30');
+    await app.scan();
+    assert.equal(app.store.sessions.get(b)?.parent, LEAD);
+    await app.deliverMail();
+    assert.deepEqual(stopped, ['%31'], 'retired, not left for a manual exit');
+    assert.equal(app.store.sessions.has(b), false);
+    const { readFileSync } = await import('node:fs');
+    const unread = JSON.parse(readFileSync(join(root, 'mailbox.json'), 'utf8')).filter((m: any) => m.to === LEAD);
+    assert.equal(unread.length, 1, 'the result already waiting is not sent twice');
+  } finally { await app.close(); }
+});
+
 test('midTurn: an unanswered prompt or tool result, or a running tool call, is mid-turn; an answer or Esc is not', () => {
   const u = (content: unknown, extra = {}) => ({ type: 'user', ...extra, message: { role: 'user', content } });
   const a = (content: unknown) => ({ type: 'assistant', message: { role: 'assistant', content } });
