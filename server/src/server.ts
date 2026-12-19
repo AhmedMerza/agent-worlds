@@ -1541,7 +1541,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       // A worktree's branch is named after the run, not after the step's long first message.
       // A lead's run keeps to the models the user named for each step's agent
       const model = r.parent ? cfg.spawnAgents?.[step.agent]?.[0] : undefined;
-      await launch({ agent: step.agent, repo: r.dir ?? r.repo, task, worktree: first && r.worktree, ...(first && r.worktree ? { branch: `aw/run-${r.id}` } : {}), ...(model ? { model } : {}), codexUnrestricted: r.codexUnrestricted === true, card: `${STEP_KINDS[step.kind].label}: ${r.task}`, parent: r.parent ?? null, originWorldId: r.worldId }, async (c) => {
+      const lead = r.parent ? store.sessions.get(r.parent) : undefined;
+      await launch({ agent: step.agent, repo: r.dir ?? r.repo, task, worktree: first && r.worktree, ...(first && r.worktree ? { branch: `aw/run-${r.id}` } : {}), ...(model ? { model } : {}), codexUnrestricted: r.codexUnrestricted === true, card: `${STEP_KINDS[step.kind].label}: ${r.task}`, parent: r.parent ?? null, originWorldId: r.worldId, ...(lead ? { label: workerLabel(lead.label ?? lead.repoName, basename(r.repo), STEP_KINDS[step.kind].label) } : {}) }, async (c) => {
         if (first) { r.dir = c.dir; await excludeRunFiles(c.dir).catch(() => {}); }
         step.pane = c.pane ?? null; step.direct = c.direct ? c.tmuxSession : null;
       });

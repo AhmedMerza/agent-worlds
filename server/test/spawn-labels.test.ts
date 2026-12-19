@@ -59,3 +59,18 @@ test('workerLabel cuts to 40 and skips a blank item', () => {
   assert.equal(workerLabel('a', 'b', '  '), '↳ a · b');
   assert.equal(workerLabel('a'.repeat(50), 'b').length, 40);
 });
+
+test('the repo survives a long lead label; the lead tag shrinks first', () => {
+  const l = workerLabel('POS ★ TOP LEAD — talk to this one', 'flutter-pos');
+  assert.ok(l.endsWith(' · flutter-pos'), l);
+  assert.ok(Array.from(l).length <= 40, l);
+  const w = workerLabel('POS ★ TOP LEAD — talk to this one', 'flutter-pos', 'issue 12 checkout');
+  assert.ok(w.includes(' · flutter-pos'), w);
+  assert.ok(Array.from(w).length <= 40, w);
+});
+
+test('workerLabel never splits an emoji', () => {
+  const l = workerLabel('😀'.repeat(60), 'repo');
+  assert.ok(Array.from(l).length <= 40 && l.endsWith(' · repo'));
+  assert.doesNotMatch(l, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+});
