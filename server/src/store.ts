@@ -160,6 +160,22 @@ const interruptMark = (e: { type?: unknown; message?: { content?: unknown } }) =
 };
 const LOG_MAX = 20;
 const LABEL_MAX = 40;
+/** Code points, as relabel counts them: a lone surrogate half is never left behind. */
+const cps = (s: string) => Array.from(s);
+const fit = (s: string, n: number) => { const c = cps(s); return c.length <= n ? s : n < 1 ? '' : c.slice(0, n - 1).join('') + '…'; };
+/**
+ * The name tag of a worker a lead started: `↳ lead · repo` (+ ` · item`) within LABEL_MAX code points.
+ * The repo is never cut (up to 20 chars): the lead tag shrinks first, then the item.
+ */
+export const workerLabel = (leadTag: string, repoName: string, item?: string): string => {
+  const repo = fit(repoName, 20), extra = item?.trim() ?? '';
+  const room = LABEL_MAX - 2 - 3 - cps(repo).length; // for lead and ` · item`
+  const itemCost = extra ? 3 + cps(extra).length : 0;
+  const lead = fit(leadTag, Math.max(room - itemCost, Math.min(cps(leadTag).length, 8)));
+  const left = room - cps(lead).length - 3;
+  const tail = extra && left >= 2 ? ` · ${fit(extra, left)}` : '';
+  return `↳ ${lead} · ${repo}${tail}`;
+};
 /** How long a conversation ended by /clear or /resume waits for the next one in its terminal to take over from it. */
 const CLEAR_GRACE_MS = 10_000;
 
@@ -323,7 +339,7 @@ export class Store {
     if (!s) return [404, 'no such session'];
     if (label !== null && typeof label !== 'string') return [400, 'label must be a string or null'];
     const v = label?.trim() || null;
-    if (v && v.length > LABEL_MAX) return [400, `label must be at most ${LABEL_MAX} characters`];
+    if (v && Array.from(v).length > LABEL_MAX) return [400, `label must be at most ${LABEL_MAX} characters`];
     if (!this.deps.labels) return [500, 'cannot save labels'];
     this.deps.labels.set(id, v);
     s.label = v;
