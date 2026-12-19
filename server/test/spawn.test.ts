@@ -196,6 +196,43 @@ test('a finished one-task worker reports its result, ends, and frees its place',
   } finally { await server.close(); }
 });
 
+test('a worker that reaches done without onCompleted is still retired, and its lead hears once', async () => {
+  const cfg = { ...parseConfig({ worlds: [{ id: 'w', name: 'W', repos: ['/work/x'], leadSpawn: true, maxSpawned: 2 }] }), port: 0 };
+  const stopped: string[] = [];
+  let launches = 0;
+  const server = startServer(cfg, TOKEN, {
+    home: tmp('aw-spawn-sweep-'), spawnIdMs: 30,
+    deps: { repoInfo: async (cwd: string) => ({ repo: cwd, branch: 'main', worktree: false }), branchOf: async () => 'main', tmuxSessionOf: async () => 'awtest-fake' },
+    createSession: (async (o: any) => ({ tmuxSession: `awtest-sweep-${++launches}`, dir: o.repo, branch: null, pane: `%${80 + launches}` })) as any,
+    typeInto: async () => true,
+    endPane: async (pane) => { stopped.push(pane); return null; },
+  });
+  await server.listen();
+  const url = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;
+  const hk = (body: object, id: string, pane: string) => fetch(`${url}/api/hook`, { method: 'POST', headers: { ...H, 'x-aw-pane': pane }, body: JSON.stringify({ ...body, session_id: id, cwd: '/work/x' }) });
+  const call = async (pane: string, name: string, args: object = {}) => ((await (await fetch(`${url}/mcp`, { method: 'POST', headers: { ...H, 'x-aw-pane': pane }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()) as any).result;
+  try {
+    await hk(ev.start, 'sweep-lead', '%80');
+    const spawned = call('%80', 'aw_spawn', { folder: 'x', task: 'background job' });
+    for (let i = 0; i < 40 && !launches; i++) await new Promise((r) => setTimeout(r, 5));
+    await hk(ev.start, 'sweep-worker', '%81');
+    assert.equal((await spawned).isError, undefined);
+
+    // Its background work never reported back: checkBusy marks it done, with no onCompleted.
+    const w = server.store.sessions.get('sweep-worker')!;
+    w.busyEnd = { at: 0, summary: 'Background result' };
+    server.store.checkBusy();
+    assert.equal(w.state, 'done');
+    await server.deliverMail();
+    assert.deepEqual(stopped, ['%81'], 'the done worker is retired');
+    assert.equal(server.store.sessions.has('sweep-worker'), false);
+    await server.deliverMail();
+    const inbox = (await call('%80', 'aw_inbox')).content[0].text;
+    assert.equal(inbox.match(/finished its task/g)?.length, 1, inbox);
+    assert.match(inbox, /Background result/);
+  } finally { await server.close(); }
+});
+
 test('a child finishing while its parent ends keeps its result card', async () => {
   const cfg = { ...parseConfig({ worlds: [{ id: 'w', name: 'W', repos: ['/work/x'], leadSpawn: true, maxSpawned: 6 }] }), port: 0 };
   let launches = 0, parentEnding = false, failHeldEnd = false, heldPane = '%71', releaseParent!: () => void;

@@ -1484,11 +1484,12 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   /** Preserve a one-task worker's result for its lead, then retire it and free its spawn slot. */
   async function retireCompletedWorker(s: Session, result: string | null) {
     if (store.sessions.get(s.id) !== s || !s.parent || s.state !== 'done') { completedWorkers.delete(s.id); return; }
+    swept.set(s.id, 'done'); // this done spell is handled: the sweep must not queue (and resend) it again
     if (retiring.has(s.id)) return;
     if ([...runs.values()].some((r) => isRunSession(r, s))) { completedWorkers.delete(s.id); return; }
     if (mailbox.hasUnread(s.id)) return;
     const lead = store.sessions.get(s.parent);
-    if (!lead) { completedWorkers.delete(s.id); return; } // keep the done card without a recipient
+    if (!lead) return; // keep the done card, and retry if its lead comes back
     if (retiring.has(lead.id) || ending.has(lead.id)) return; // retry after its end attempt settles
     retiring.add(s.id);
     try {
@@ -1513,6 +1514,25 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     } finally {
       retiring.delete(s.id);
       retryCompletedChildren(s.id);
+    }
+  }
+  /** Workers whose current done or asking spell has been handled: id → that state. */
+  const swept = new Map<string, Session['state']>();
+  /**
+   * Workers reach done without onCompleted too (background work timing out, an Agent Worlds restart losing
+   * completedWorkers): queue those for retirement. Tell the lead, once, about a worker waiting on a question.
+   */
+  function sweepWorkers() {
+    for (const [id, st] of swept) if (store.sessions.get(id)?.state !== st) swept.delete(id);
+    for (const s of store.sessions.values()) {
+      if (!s.parent || swept.has(s.id) || completedWorkers.has(s.id) || pendingCompletions.has(s.id)) continue;
+      if (s.state === 'done') completedWorkers.set(s.id, { session: s, result: s.card?.kind === 'done' ? s.card.summary : null });
+      else if (s.state === 'waiting' && s.card?.kind === 'asking') {
+        const lead = store.sessions.get(s.parent);
+        if (!lead) continue;
+        swept.set(s.id, 'waiting');
+        store.log(lead, `${label(s)} is waiting on a question: ${s.card.summary ?? ''}`); store.push(lead);
+      }
     }
   }
   function retryCompletedChildren(parent: string) {
@@ -1648,6 +1668,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (delivering) return;
     delivering = true;
     try {
+      sweepWorkers();
       for (const completed of [...completedWorkers.values()]) await retireCompletedWorker(completed.session, completed.result);
       await deliverPass();
     } finally { delivering = false; }

@@ -626,14 +626,7 @@ export class Store {
         s.testing.clear();
         this.refreshBranch(s);
         s.busy = null; s.busyEnd = null;
-        if (typeof p.last_assistant_message === 'string' && p.last_assistant_message.trim().endsWith('?')) {
-          // The turn ended on a question: the session is waiting for an answer, not finished.
-          s.state = 'waiting'; s.waitingSince ??= this.now(); s.now = 'Asked you a question';
-          // the question is what matters, and it is the last line of the message
-          const lines = p.last_assistant_message.split('\n').map((l) => l.trim()).filter(Boolean);
-          s.card = { kind: 'asking', summary: oneLine(lines.at(-1)) };
-          break;
-        }
+        if (this.asked(s, p.last_assistant_message)) break;
         // Background work runs on, or a wake-up is scheduled: Claude comes back by itself, so it is still at its desk.
         // A background helper always reports back, whichever turn started it: the turn Claude Code opens to deliver one
         // helper's result fires UserPromptSubmit too, and must not forget the helpers still running. A shell or monitor
@@ -803,6 +796,16 @@ export class Store {
     }
   }
 
+  /** A turn that ended on a question leaves the session waiting for an answer, not finished. */
+  private asked(s: Session, message: unknown) {
+    if (typeof message !== 'string' || !message.trim().endsWith('?')) return false;
+    s.state = 'waiting'; s.waitingSince ??= this.now(); s.now = 'Asked you a question';
+    // the question is what matters, and it is the last line of the message
+    const lines = message.split('\n').map((l) => l.trim()).filter(Boolean);
+    s.card = { kind: 'asking', summary: oneLine(lines.at(-1)) };
+    return true;
+  }
+
   /** Background work that never reported back: show the turn as done after all. */
   checkBusy() {
     const t = this.now();
@@ -907,7 +910,7 @@ export class Store {
       s.state = 'error'; s.now = msg;
       s.card = { kind: 'error', summary: msg };
       this.log(s, `Error: ${msg}`);
-    } else {
+    } else if (!this.asked(s, p.last_agent_message)) {
       s.state = 'done'; s.now = 'Done';
       s.card = { kind: 'done', summary: oneLine(p.last_agent_message), review: null };
       this.deps.onCompleted?.(s, typeof p.last_agent_message === 'string' ? p.last_agent_message : null, 'poll');
