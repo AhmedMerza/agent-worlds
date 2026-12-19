@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { homeDir, MAX_SPAWNED, type Config } from './config.ts';
-import { Store, type Session } from './store.ts';
+import { Store, workerLabel, type Session } from './store.ts';
 import { AGENTS, MODEL_FLAG, defaultAgent, installed as onPath, isAgent, isModelId, parseSpawnAgents, type AgentId, type Provider, type SpawnAgents } from './agents.ts';
 import { fromGemini, toGemini } from './gemini.ts';
 import { agyHooksDir, asHelper, fromAgy, mentions, toAgy } from './agy.ts';
@@ -1320,7 +1320,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
    * Starts a session: New session, a run's step and aw_spawn all come here. Its CLI in tmux (or a pty), then its
    * 'starting' card; `made` runs in between. card: the task its card shows, when not the first message.
    */
-  async function launch(o: { agent: AgentId; repo: string; task: string; worktree: boolean; branch?: string; permissionMode?: string; codexUnrestricted?: boolean; provider?: Provider; model?: string; via?: string | null; card?: string; parent?: string | null; originWorldId?: string },
+  async function launch(o: { agent: AgentId; repo: string; task: string; worktree: boolean; branch?: string; permissionMode?: string; codexUnrestricted?: boolean; provider?: Provider; model?: string; via?: string | null; card?: string; parent?: string | null; originWorldId?: string; label?: string },
     made?: (c: Awaited<ReturnType<typeof sys.createSession>>) => Promise<void> | void) {
     const setup = cfg.worlds.find((w) => w.repos.includes(o.repo))?.worktreeSetup?.[o.repo];
     const c = await createSession({ agent: o.agent, ...(o.provider ? { provider: o.provider } : {}), ...(o.model ? { model: o.model } : {}), repo: o.repo, task: o.task, worktree: o.worktree, branch: o.branch, ...(setup ? { setup } : {}), ...(o.permissionMode !== undefined ? { permissionMode: o.permissionMode } : {}), ...(o.agent === 'codex' ? { codexUnrestricted: o.codexUnrestricted !== false } : {}), claudeBin: cfg.claudeBin, home: opts.home ?? homeDir(), prefix: opts.tmuxPrefix, spawnDirect });
@@ -1338,6 +1338,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const origin = o.originWorldId ?? store.sessions.get(o.parent)?.worldId;
       if (origin) spawnOrigins.set(liveId, origin);
     }
+    if (o.label) store.relabel(liveId, o.label); // carries over to the real id with the first hook
     if (c.setupFile) await refreshSetups();
     return { ...c, id };
   }
@@ -1436,7 +1437,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         store.log(lead, `Started run ${r.id} in ${basename(folder)}: ${task}`); store.push(lead);
         return `Started run ${r.id} in ${folder} (${r.steps.map((x) => `${STEP_KINDS[x.kind].label} on ${AGENTS[x.agent].name}`).join(', ')}). Each step's session shows in aw_agents with you as its parent; end one with aw_stop.`;
       }
-      const c = await launch({ agent, repo: folder, task, worktree, parent: self, originWorldId: world.id, ...(model ? { model } : {}) });
+      const c = await launch({ agent, repo: folder, task, worktree, parent: self, originWorldId: world.id, label: workerLabel(lead.label ?? lead.repoName, basename(folder), a.label), ...(model ? { model } : {}) });
       // Its card counts under the cap from here on: release the place now, not after the wait for its id
       spawning.set(world.id, spawning.get(world.id)! - 1); released = true;
       const on = `${AGENTS[agent].name}${model ? ` (${model})` : ''}`;

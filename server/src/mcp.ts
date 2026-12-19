@@ -5,7 +5,7 @@
  */
 
 export type Peer = { id: string; agent: string; model: string | null; context: { used: number; limit: number; pct: number } | null; repo: string; branch: string | null; task: string | null; state: string; parent: string | null; you?: true };
-export type SpawnArgs = { folder: string; agent?: string; model?: string; worktree?: boolean; task: string; steps?: unknown };
+export type SpawnArgs = { folder: string; agent?: string; model?: string; worktree?: boolean; task: string; label?: string; steps?: unknown };
 export type McpContext = {
   /** The calling session, or null when the server does not know it (yet). */
   self: string | null;
@@ -63,6 +63,7 @@ const TOOLS = [
         task: { type: 'string', description: 'The first message: what the worker should do' },
         agent: { type: 'string', description: 'Choose explicitly for the task: claude, codex, qwen, kimi, gemini or agy. If omitted, work is spread across allowed CLIs.' },
         model: { type: 'string', description: 'Choose for task difficulty and cost on Claude, Codex, Kimi or Gemini. Required when several models are allowed; one allowed model or the CLI default is used otherwise.' },
+        label: { type: 'string', description: 'Short name tag shown on the worker, e.g. the item; max 40 chars' },
         worktree: { type: 'boolean', description: 'Work in a new git worktree on its own branch (default true)' },
         steps: {
           type: 'array', description: 'Optional: start a run with these steps (1 to 8) instead of one session',
@@ -132,6 +133,7 @@ async function call(name: string, args: Record<string, unknown>, ctx: McpContext
     if (args.task.length > 10000) return text('task is limited to 10000 characters', true);
     if (args.agent !== undefined && typeof args.agent !== 'string') return text('agent must be an agent id', true);
     if (args.model !== undefined && typeof args.model !== 'string') return text('model must be a model id', true);
+    if (args.label !== undefined && typeof args.label !== 'string') return text('label must be a string', true);
     if (args.worktree !== undefined && typeof args.worktree !== 'boolean') return text('worktree must be true or false', true);
     const r = await ctx.spawn(args as SpawnArgs);
     return r instanceof Error ? text(r.message, true) : text(r);

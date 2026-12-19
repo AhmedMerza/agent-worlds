@@ -158,6 +158,9 @@ const interruptMark = (e: { type?: unknown; message?: { content?: unknown } }) =
 };
 const LOG_MAX = 20;
 const LABEL_MAX = 40;
+/** The name tag of a worker a lead started: `↳ lead · repo` (+ ` · item`), cut to LABEL_MAX. */
+export const workerLabel = (leadTag: string, repoName: string, item?: string): string =>
+  [`↳ ${leadTag}`, repoName, item?.trim()].filter(Boolean).join(' · ').slice(0, LABEL_MAX);
 /** How long a conversation ended by /clear or /resume waits for the next one in its terminal to take over from it. */
 const CLEAR_GRACE_MS = 10_000;
 
