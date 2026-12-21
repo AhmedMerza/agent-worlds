@@ -238,9 +238,9 @@ Code and Codex conversations; other agents open in their terminal.
 
 <img src="docs/media/phone.png" alt="Phone layout with the inbox tab open" width="280">
 
-### Connect a phone
+### Connect a phone or computer
 
-Press **Connect a phone** in the header. Nothing is reachable from other devices until you turn it on:
+Press **Connect a device** in the header. Nothing is reachable from other devices until you turn it on:
 
 - **At the office, on the same Wi-Fi** (the default route): **Allow phones** starts answering on this
   computer's network address (remembered in `listen`). Plain HTTP, so only on a network you trust.
@@ -711,7 +711,7 @@ Other environment variables: `AGENT_WORLDS_HOME` (config folder) and `AGENT_WORL
 
 - The server binds `127.0.0.1` by default. **Do not expose it on a network**: the terminal view
   is a full shell as your user, and allowing a permission runs commands on your machine. If you
-  add an address to `listen` for phone use (**Connect a phone** does this for you), prefer one only
+  add an address to `listen` for phone use (**Connect a device** does this for you), prefer one only
   you can reach (a private VPN such as Tailscale). A LAN address is plain HTTP: anyone on that
   network who can watch the traffic can take the login cookie, and with it your shell.
 - **Why a token on localhost?** Anyone else logged in to the same machine can reach `127.0.0.1`,

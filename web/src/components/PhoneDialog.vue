@@ -73,10 +73,15 @@ async function removePassword() {
   await load()
 }
 async function fixedLink(on: boolean) {
-  const r = await run(setFunnel(on))
+  await run(setFunnel(on))
   if (!on && code.value?.address === 'funnel') code.value = null
-  await load()
-  if (on && r) await showCode('funnel')
+  await load() // after a refusal too: it brings the page that allows Funnel
+}
+const copied = ref(false)
+function copyLink(url: string) {
+  copy(url)
+  copied.value = true
+  setTimeout(() => { copied.value = false }, 2000)
 }
 const installing = ref(false)
 async function install() {
@@ -95,8 +100,8 @@ onMounted(load)
 
 <template>
   <div class="overlay" @click.self="emit('close')">
-    <div class="dialog phone" role="dialog" aria-modal="true" aria-label="Connect a phone">
-      <h2>Connect a phone</h2>
+    <div class="dialog phone" role="dialog" aria-modal="true" aria-label="Connect a device">
+      <h2>Connect a phone or computer</h2>
       <div v-if="elsewhere" class="here">
         <p><b>You're already connected on this device.</b></p>
         <p class="why">To come back later, add this page to your home screen: in the browser menu, choose <b>Add to Home Screen</b>. It stays logged in for a year.</p>
@@ -168,18 +173,18 @@ onMounted(load)
               <p class="why">Tailscale is installed but not signed in. Run <code>tailscale up</code> on this computer, then <button class="linkbtn" :disabled="busy" @click="load">check again</button>.</p>
             </template>
             <template v-else-if="info.funnel.url">
-              <p class="why">On: <code>{{ info.funnel.url }}</code>. The same address every day, and it stays on after restarts. Open it on your phone or another computer and log in with your password, or scan a code.</p>
+              <p class="why">On: <code>{{ info.funnel.url }}</code>. This is the address to save: the same every day, and it stays on after restarts. Open it on your phone or another computer and log in with your password. On a phone you can also scan a one-time code instead of typing the password.</p>
               <div class="addr">
                 <button v-if="code?.address !== 'funnel'" class="btn primary" :disabled="busy" @click="showCode('funnel')">Show the code</button>
-                <button class="btn" @click="copy(info.funnel.url!)">Copy link</button>
+                <button class="btn" @click="copyLink(info.funnel.url!)">{{ copied ? 'Copied' : 'Copy link' }}</button>
                 <button class="btn danger" :disabled="busy" @click="fixedLink(false)">Turn off the fixed link</button>
               </div>
             </template>
             <template v-else>
-              <p class="why">Puts this computer at <code>https://{{ info.funnel.name }}</code>. The address never changes and stays on after restarts, until you turn it off.</p>
+              <p class="why">Puts this computer at <code>https://{{ info.funnel.name }}</code>. The address never changes and stays on after restarts, until you turn it off. The first time, Tailscale may ask you to allow public links once in your Tailscale account (it calls them Funnel).</p>
               <div v-if="info.funnel.enableUrl" class="hint">
                 <p><b>One step in your Tailscale account first</b></p>
-                <p class="why">Your Tailscale network doesn't allow Funnel yet. <a :href="info.funnel.enableUrl" target="_blank" rel="noopener">Allow Funnel for this computer</a>, then turn the link on again.</p>
+                <p class="why">Your Tailscale network doesn't allow public links (Funnel) yet. <a :href="info.funnel.enableUrl" target="_blank" rel="noopener">Allow it for this computer</a> in Tailscale, then turn the link on again.</p>
               </div>
               <button class="btn primary" :disabled="busy || !info.passwordSet" @click="fixedLink(true)">{{ busy ? 'Turning on…' : 'Turn on the fixed link' }}</button>
               <p v-if="!info.passwordSet" class="soon">Set a password first.</p>
