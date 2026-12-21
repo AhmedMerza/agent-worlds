@@ -996,6 +996,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         if (b.on !== true) { await funnel.stop(port()); allowed = null; return send(res, 200, { url: null }); }
         if (!password.isSet()) return send(res, 400, { error: 'set a password first: the link is reachable from the internet' });
         const u = await funnel.start(port()); allowed = null;
+        // the password was removed while this was starting: no password, no public link
+        if (!password.isSet()) { await funnel.stop(port()); allowed = null; return send(res, 400, { error: 'the password was removed, so the link was turned off again' }); }
         return send(res, 200, { url: u });
       } catch (e) { allowed = null; return send(res, 502, { error: (e as Error).message, enableUrl: funnel.enableUrl }); }
     }
@@ -1296,10 +1298,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     });
   };
 
-  const onUpgrade = (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+  const onUpgrade = async (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const reject = (code: number, text: string) => { socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`); };
-    if (!hostOk(req)) return reject(421, 'Misdirected Request');
+    if (!hostOk(req) && !(await lateFunnel(req))) return reject(421, 'Misdirected Request');
     if (!originOk(req)) return reject(403, 'Forbidden');
     if (!authed(req)) return reject(401, 'Unauthorized');
     if (url.pathname === '/ws') {

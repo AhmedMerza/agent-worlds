@@ -215,7 +215,7 @@ export class Funnel {
       if (!bin) throw new Error('Tailscale is not installed on this computer');
       const root = (await this.read(port))['/'];
       if (this.host) return this.url()!;
-      if (root) throw new Error(`Tailscale already serves something else at https://${this.name}/ (${root.Proxy ?? 'not this server'}); turn that off first`);
+      if (root && root.Proxy !== `http://127.0.0.1:${port}`) throw new Error(`Tailscale already serves something else at https://${this.name}/ (${root.Proxy ?? 'not this server'}); turn that off first`);
       const r = await capture(bin, ['funnel', '--bg', `http://127.0.0.1:${port}`]);
       await this.read(port);
       if (this.host) { this.enableUrl = null; return this.url()!; }

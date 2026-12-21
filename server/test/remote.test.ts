@@ -99,7 +99,8 @@ test('public link: needs a password, logs who came in from where, lockout, off a
 
 /**
  * A fake tailscale. Files in its folder set the scene: `allowed` = Funnel allowed on the tailnet; `funnel-on` holds
- * the proxied target; `down` = tailscaled not answering; `other` = another service also on :443.
+ * the proxied target; `down` = tailscaled not answering; `other` = another service also on :443; `private` = served
+ * on the tailnet only (no Funnel).
  */
 const FAKE_TAILSCALE = `#!/bin/sh
 D="$(dirname "$0")"; S="$D/funnel-on"; H=box.tail1.ts.net
@@ -107,8 +108,8 @@ if [ -f "$D/down" ]; then echo "failed to connect to local tailscaled" >&2; exit
 handlers() { printf '"/":{"Proxy":"%s"}' "$(cat "$S")"; [ -f "$D/other" ] && printf ',"/grafana":{"Proxy":"http://127.0.0.1:3000"}'; }
 case "$1 $2" in
   "status --json") echo '{"Self":{"DNSName":"'$H'."}}';;
-  "funnel status") if [ -f "$S" ]; then echo '{"Web":{"'$H':443":{"Handlers":{'"$(handlers)"'}}},"AllowFunnel":{"'$H':443":true}}'; else echo '{}'; fi;;
-  "funnel --bg") if [ -f "$D/allowed" ]; then echo "$3" > "$S"; echo "Available on the internet"; else printf 'Funnel is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         https://login.tailscale.com/f/funnel?node=abc\\n'; fi;;
+  "funnel status") if [ -f "$S" ]; then echo '{"Web":{"'$H':443":{"Handlers":{'"$(handlers)"'}}},"AllowFunnel":{"'$H':443":'"$([ -f "$D/private" ] && echo false || echo true)"'}}'; else echo '{}'; fi;;
+  "funnel --bg") if [ -f "$D/allowed" ]; then echo "$3" > "$S"; rm -f "$D/private"; echo "Available on the internet"; else printf 'Funnel is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         https://login.tailscale.com/f/funnel?node=abc\\n'; fi;;
   "funnel --https=443") rm -f "$S";;
 esac
 `;
@@ -137,6 +138,9 @@ test('fixed link (Tailscale Funnel): password first, enable page, login from any
     assert.equal((await raw(port, 'GET', '/login', { host: FH })).status, 421);
 
     writeFileSync(join(home, 'allowed'), '');
+    // already served to this server on the tailnet only: Funnel is added, not refused as someone else's
+    writeFileSync(join(home, 'funnel-on'), `http://127.0.0.1:${port}`);
+    writeFileSync(join(home, 'private'), '');
     assert.equal(JSON.parse((await api('POST', '/api/funnel', { on: true })).body).url, `https://${FH}`);
     assert.equal(readFileSync(join(home, 'funnel-on'), 'utf8').trim(), `http://127.0.0.1:${port}`);
     const phone = JSON.parse((await api('GET', '/api/phone')).body).funnel;
