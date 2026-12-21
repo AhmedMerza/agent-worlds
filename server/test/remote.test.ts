@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { parseConfig } from '../src/config.ts';
@@ -94,6 +94,78 @@ test('public link: needs a password, logs who came in from where, lockout, off a
     // off: the tunnel host is no longer accepted
     assert.equal((await api('POST', '/api/tunnel', { on: false })).status, 200);
     assert.equal((await raw(port, 'GET', '/login', { host: TH })).status, 421);
+  } finally { await app.close(); }
+});
+
+/** A fake tailscale: `allowed` in its folder = Funnel allowed on the tailnet; `funnel-on` holds the proxied target. */
+const FAKE_TAILSCALE = `#!/bin/sh
+D="$(dirname "$0")"; S="$D/funnel-on"; H=box.tail1.ts.net
+case "$1 $2" in
+  "status --json") echo '{"Self":{"DNSName":"'$H'."}}';;
+  "funnel status") if [ -f "$S" ]; then echo '{"Web":{"'$H':443":{"Handlers":{"/":{"Proxy":"'"$(cat "$S")"'"}}}},"AllowFunnel":{"'$H':443":true}}'; else echo '{}'; fi;;
+  "funnel --bg") if [ -f "$D/allowed" ]; then echo "$3" > "$S"; echo "Available on the internet"; else printf 'Funnel is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         https://login.tailscale.com/f/funnel?node=abc\\n'; fi;;
+  "funnel --https=443") rm -f "$S";;
+esac
+`;
+
+test('fixed link (Tailscale Funnel): password first, enable page, login from anywhere, kept across restarts, off', async () => {
+  const home = tmp();
+  const ts = join(home, 'tailscale');
+  writeFileSync(ts, FAKE_TAILSCALE);
+  chmodSync(ts, 0o755);
+  const FH = 'box.tail1.ts.net';
+  const start = async () => {
+    const app = startServer({ ...parseConfig({}), port: 0 }, TOKEN, { home, procRoot: join(home, 'none'), tailscale: ts, cloudflared: null, phoneAddresses: () => [] });
+    await app.listen();
+    return { app, port: (app.server.address() as { port: number }).port };
+  };
+  let { app, port } = await start();
+  const api = (method: string, path: string, b?: unknown) => raw(port, method, path, { 'x-aw-token': TOKEN, 'content-type': 'application/json', host: `127.0.0.1:${port}` }, b === undefined ? '' : JSON.stringify(b));
+  try {
+    assert.equal((await api('POST', '/api/funnel', { on: true })).status, 400, 'no password, no fixed link');
+    assert.equal((await api('POST', '/api/password', { password: 'a long enough secret' })).status, 200);
+
+    // the tailnet does not allow Funnel yet: the page to allow it comes back, nothing is on
+    const denied = await api('POST', '/api/funnel', { on: true });
+    assert.equal(denied.status, 502);
+    assert.equal(JSON.parse(denied.body).enableUrl, 'https://login.tailscale.com/f/funnel?node=abc');
+    assert.equal((await raw(port, 'GET', '/login', { host: FH })).status, 421);
+
+    writeFileSync(join(home, 'allowed'), '');
+    assert.equal(JSON.parse((await api('POST', '/api/funnel', { on: true })).body).url, `https://${FH}`);
+    assert.equal(readFileSync(join(home, 'funnel-on'), 'utf8').trim(), `http://127.0.0.1:${port}`);
+    const phone = JSON.parse((await api('GET', '/api/phone')).body).funnel;
+    assert.deepEqual([phone.installed, phone.name, phone.url, phone.enableUrl], [true, FH, `https://${FH}`, null]);
+
+    // through the fixed link: login page, password, caller's address from tailscaled's X-Forwarded-For
+    const via = { host: FH, 'x-forwarded-for': '203.0.113.50, 198.51.100.9', 'x-forwarded-proto': 'https', 'user-agent': 'MacBrowser/1' };
+    assert.equal((await raw(port, 'GET', '/', via)).headers.location, '/login');
+    const good = await raw(port, 'POST', '/login', { ...via, 'content-type': 'application/x-www-form-urlencoded', origin: `https://${FH}` }, 'password=a+long+enough+secret');
+    assert.equal(good.status, 302);
+    assert.ok(good.headers['set-cookie'].some((c: string) => /^aw_token=r+;.*Secure/.test(c)));
+    const e = JSON.parse((await api('GET', '/api/access')).body).entries[0];
+    assert.deepEqual([e.via, e.ok, e.ip, e.route], ['password', true, '198.51.100.9', 'fixed link']);
+    // a phone can be paired onto it too
+    assert.match(JSON.parse((await api('POST', '/api/phone/pair', { address: 'funnel' })).body).url, /^https:\/\/box\.tail1\.ts\.net\/pair\/\S+$/);
+
+    // a restart keeps it (tailscaled holds it) and the new server answers on it at once
+    await app.close();
+    ({ app, port } = await start());
+    writeFileSync(join(home, 'funnel-on'), `http://127.0.0.1:${port}`); // same port in real life
+    await api('GET', '/api/phone');
+    assert.equal((await raw(port, 'GET', '/login', { host: FH })).status, 200);
+
+    // someone else's funnel on :443 is not ours to turn off
+    writeFileSync(join(home, 'funnel-on'), 'http://127.0.0.1:9');
+    assert.equal((await api('POST', '/api/funnel', { on: false })).status, 200);
+    assert.ok(existsSync(join(home, 'funnel-on')));
+
+    // removing the password turns ours off
+    writeFileSync(join(home, 'funnel-on'), `http://127.0.0.1:${port}`);
+    await api('GET', '/api/phone');
+    assert.equal((await api('DELETE', '/api/password')).status, 200);
+    assert.ok(!existsSync(join(home, 'funnel-on')));
+    assert.equal((await raw(port, 'GET', '/login', { host: FH })).status, 421);
   } finally { await app.close(); }
 });
 
