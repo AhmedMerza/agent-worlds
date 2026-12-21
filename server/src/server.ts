@@ -518,7 +518,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const password = new Password(join(opts.home ?? homeDir(), 'password.json'));
   const limiter = new LoginLimiter();
   const tunnel = new Tunnel();
-  const funnel = new Funnel(() => (opts.tailscale !== undefined ? opts.tailscale : findTailscale()));
+  // Tests give a home of their own: they get Tailscale only when they pass one, never the real one by default.
+  const funnel = new Funnel(() => (opts.tailscale !== undefined ? opts.tailscale : opts.home === undefined ? findTailscale() : null));
   // A newer version of the code on disk shows an "Update now" banner; the click restarts into it.
   let update = false, restarting = false;
   const stopWatch = opts.onRestart ? watchCode(() => { update = true; broadcast({ type: 'update' }); }) : null;
@@ -553,10 +554,22 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     return { ip, route: route as AccessEntry['route'], agent: String(req.headers['user-agent'] ?? '').slice(0, 300) };
   };
   /** Re-reads Tailscale's funnel; a changed host name changes which Host headers are accepted. */
+  let funnelReadAt = 0;
   const refreshFunnel = async () => {
-    const before = funnel.host;
+    if (closing) return;
+    funnelReadAt = Date.now();
     try { await funnel.refresh(port()); } catch (e) { console.error('[agent-worlds] tailscale', (e as Error).message); }
-    if (funnel.host !== before) allowed = null;
+    allowed = null;
+  };
+  /**
+   * A *.ts.net host from tailscaled that isn't the known funnel host: the funnel may have come up after this server
+   * (tailscaled still starting at boot, or turned on from the command line). Ask Tailscale again, at most every 5 s.
+   */
+  const lateFunnel = async (req: IncomingMessage) => {
+    const sock = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    if (!(sock === '127.0.0.1' || sock === '::1') || !/\.ts\.net$/i.test(req.headers.host ?? '') || Date.now() - funnelReadAt < 5_000) return false;
+    await refreshFunnel();
+    return hostOk(req);
   };
   const logAccess = (req: IncomingMessage, via: string, ok: boolean, device: string | null = null) => access.add({ at: Date.now(), device, via, ok, ...client(req) });
   const addresses = opts.phoneAddresses ?? phoneAddresses;
@@ -623,7 +636,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     const url = new URL(req.url ?? '/', 'http://x');
     const method = req.method ?? 'GET';
 
-    if (!hostOk(req)) return send(res, 421, { error: 'unknown host; add it to extraHosts in the config' });
+    if (!hostOk(req) && !(await lateFunnel(req))) return send(res, 421, { error: 'unknown host; add it to extraHosts in the config' });
     if (url.pathname === '/' && url.searchParams.has('token')) {
       if (!same(url.searchParams.get('token'), token)) { logAccess(req, 'link with token', false); return sendHtml(res, 401, BAD_TOKEN_PAGE); }
       return login(req, res, 'link with token');
@@ -959,7 +972,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     if (url.pathname === '/api/password' && method === 'DELETE') {
       tunnel.stop(); allowed = null; // no password, no public link
-      try { await funnel.stop(port()); } catch (e) { return send(res, 502, { error: `the fixed link is still on: ${(e as Error).message}` }); }
+      try { await funnel.stop(port()); } catch (e) { allowed = null; return send(res, 502, { error: `the fixed link may still be on, so the password stays: ${(e as Error).message}` }); }
       allowed = null;
       password.clear();
       return send(res, 200, { ok: true });
