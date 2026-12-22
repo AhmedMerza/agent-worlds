@@ -31,6 +31,8 @@ let decoder: VideoDecoder | null = null
 let config: Uint8Array | null = null
 let needKey = true
 let ts = 0
+/** The phone's server answered on this connection (sent its name and codec). */
+let answered = false
 const tick = setInterval(() => { now.value = Date.now() }, 500)
 
 const elapsed = computed(() => Math.floor((now.value - startedAt.value) / 1000))
@@ -74,7 +76,7 @@ function close() { ws?.close(); ws = null; decoder?.close(); decoder = null; con
 function connect() {
   if (!('VideoDecoder' in window)) return
   close()
-  status.value = 'connecting'; message.value = ''; startedAt.value = Date.now(); size.value = { width: 0, height: 0 }
+  status.value = 'connecting'; message.value = ''; startedAt.value = Date.now(); size.value = { width: 0, height: 0 }; answered = false
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const sock = new WebSocket(`${proto}://${location.host}/screen?serial=${encodeURIComponent(props.phone.serial)}`)
   ws = sock
@@ -82,7 +84,7 @@ function connect() {
   sock.onmessage = (e) => {
     if (typeof e.data !== 'string') return onPacket(e.data)
     const m = JSON.parse(e.data)
-    if (m.type === 'meta') { control.value = m.control; remote.value = m.remote; status.value = 'waiting' }
+    if (m.type === 'meta') { answered = true; control.value = m.control; remote.value = m.remote; status.value = 'waiting' }
     else if (m.type === 'size') size.value = { width: m.width, height: m.height }
     else if (m.type === 'error') { status.value = 'error'; message.value = m.message }
   }
@@ -92,7 +94,12 @@ function connect() {
     if (e.code === 4003) return connect() // control turned on or off: reopen with the new setting
     if (e.code === 4002) { status.value = 'taken'; return }
     if (e.code === 4001) { location.reload(); return } // this browser was signed out
-    if (status.value !== 'error') { status.value = 'error'; message.value ||= 'The connection to the phone closed.' }
+    if (status.value === 'error') return
+    status.value = 'error'
+    // Closed before the phone said anything: it was unplugged, or adb lost it.
+    message.value ||= !answered
+      ? 'Could not reach the phone. Check that it is still plugged in (or on Wi-Fi) and unlocked.'
+      : 'The connection to the phone closed.'
   }
 }
 watch(() => props.phone.serial, connect, { immediate: true })

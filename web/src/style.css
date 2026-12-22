@@ -711,11 +711,12 @@ pre.diff{max-height:320px;overflow:auto}
 }
 
 /* Devices page: signed-in browsers and phones, with a phone's live screen. */
-.devices{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+.devices{position:fixed;inset:0;z-index:44;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
 .devices .btn{min-height:44px;padding:8px 14px}
 .devices-top{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line)}
 .devices-top h2{font-family:var(--f-display);font-size:22px;margin:0}
 .devices-top .soon{flex:1;min-width:12em}
+.devices-top .close{margin-inline-start:auto}
 .devices-err{padding:8px 20px}
 .devices-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(320px,400px) 1fr}
 .devices-list{overflow:auto;border-right:1px solid var(--line);padding:16px 14px 32px;display:flex;flex-direction:column;gap:22px}
@@ -777,7 +778,7 @@ pre.diff{max-height:320px;overflow:auto}
 .pscreen-btns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 
 /* Image viewer: fitted, click to zoom at a point, drag to pan. */
-.viewer{position:fixed;inset:0;z-index:30;background:#050608;display:flex;flex-direction:column}
+.viewer{position:fixed;inset:0;z-index:46;background:#050608;display:flex;flex-direction:column}
 .viewer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .viewer-bar .btn{min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
 .viewer-hint{flex:1;min-width:12em;color:var(--muted);font-size:13px}
@@ -794,8 +795,8 @@ pre.diff{max-height:320px;overflow:auto}
   .back-to-list{display:inline-flex}
   .devices-top .soon{display:none}
   .devices-view{padding:12px}
-  .pscreen{flex-direction:column;align-items:center;gap:16px}
-  .pscreen-frame{height:min(calc(100dvh - 330px),760px);min-height:320px;border-radius:28px;padding:8px}
+  .pscreen{flex-direction:column;align-items:center;justify-content:flex-start;gap:16px}
+  .pscreen-frame{height:min(calc(100dvh - 420px),760px);min-height:300px;border-radius:28px;padding:8px}
   .pscreen-side{width:100%;max-width:520px}
 }
 .devices .btn{transition:transform .16s cubic-bezier(.22,.61,.36,1),border-color .15s,background-color .15s}
