@@ -266,6 +266,7 @@ export const setPassword = (password: string) => api<unknown>('POST', '/api/pass
 export const clearPassword = () => api<unknown>('DELETE', '/api/password')
 export const installCloudflared = () => api<unknown>('POST', '/api/cloudflared/install')
 export const setTunnel = (on: boolean) => api<{ url: string | null }>('POST', '/api/tunnel', { on })
+export const setFunnel = (on: boolean) => api<{ url: string | null }>('POST', '/api/funnel', { on })
 export const pairPhone = (address: string) => api<{ url: string; expiresAt: number }>('POST', '/api/phone/pair', { address })
 
 export type Scope = 'once' | 'repo' | 'world' | 'all'

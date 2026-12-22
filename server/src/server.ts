@@ -21,7 +21,7 @@ import { fileDiff as reviewFileDiff } from './review.ts';
 import * as sys from './sys.ts';
 import { Worlds, saveConfigKey } from './worlds.ts';
 import { phoneAddresses, Pairing, detectFirewall, type Address } from './phone.ts';
-import { Password, LoginLimiter, Tunnel, AccessLog, findCloudflared, installCloudflared, cloudflaredAsset } from './remote.ts';
+import { Password, LoginLimiter, Tunnel, Funnel, type AccessEntry, AccessLog, findCloudflared, findTailscale, installCloudflared, cloudflaredAsset } from './remote.ts';
 import { history, kimiHistory, kimiSessionDir, kimiState, kimiLastPrompt, codexHistory, codexSession, codexModels, findTranscript, inRepo, scanClaude, scanAgents, transcriptSummary, codexTurn, codexFullAccess, geminiLastPrompt, SESSION_ID_RE, type AgentProc, type AgentHomes } from './history.ts';
 import { writeHandoff } from './handoff.ts';
 import { readHead, readTail, conversation, codexConversation, midTurn, lastReply } from './transcript.ts';
@@ -67,6 +67,8 @@ type Opts = {
   onRestart?: () => void; prepareRestart?: typeof prepareRestart;
   /** Path to cloudflared; null = not installed. Default: looked up on PATH and in ~/.local/bin. */
   cloudflared?: string | null;
+  /** Path to tailscale, for the fixed link (Funnel); null = not installed. Default: looked up on PATH. */
+  tailscale?: string | null;
   /** Where to download cloudflared from (tests serve a fake one). */
   installCloudflared?: () => Promise<string>;
   detectFirewall?: () => Promise<'firewalld' | 'ufw' | null>;
@@ -516,6 +518,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const password = new Password(join(opts.home ?? homeDir(), 'password.json'));
   const limiter = new LoginLimiter();
   const tunnel = new Tunnel();
+  // Tests give a home of their own: they get Tailscale only when they pass one, never the real one by default.
+  const funnel = new Funnel(() => (opts.tailscale !== undefined ? opts.tailscale : opts.home === undefined ? findTailscale() : null));
   // A newer version of the code on disk shows an "Update now" banner; the click restarts into it.
   let update = false, restarting = false;
   const stopWatch = opts.onRestart ? watchCode(() => { update = true; broadcast({ type: 'update' }); }) : null;
@@ -534,13 +538,38 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const access = new AccessLog(join(opts.home ?? homeDir(), 'access.json'));
   let installed: string | null = null;
   const cloudflared = () => installed ?? (opts.cloudflared !== undefined ? opts.cloudflared : findCloudflared());
-  /** Where a request came from. cloudflared connects from this machine, so only then is its CF-Connecting-IP trusted. */
+  /**
+   * Where a request came from. cloudflared and tailscaled connect from this machine, so only then, and only under
+   * their own host name, is the caller's address they pass on (CF-Connecting-IP, X-Forwarded-For) trusted.
+   */
   const client = (req: IncomingMessage) => {
     const sock = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
     const local = sock === '127.0.0.1' || sock === '::1';
-    const viaTunnel = local && !!tunnel.host() && req.headers.host?.toLowerCase() === tunnel.host();
-    const ip = viaTunnel && typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : sock;
-    return { ip, route: (viaTunnel ? 'public link' : local ? 'this computer' : 'network') as 'public link' | 'network' | 'this computer', agent: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+    const host = req.headers.host?.toLowerCase();
+    const viaTunnel = local && !!tunnel.host() && host === tunnel.host();
+    const viaFunnel = local && !!funnel.host && host === funnel.host;
+    const fwd = viaTunnel ? req.headers['cf-connecting-ip'] : viaFunnel ? String(req.headers['x-forwarded-for'] ?? '').split(',').pop()?.trim() : null;
+    const ip = typeof fwd === 'string' && fwd ? fwd : sock;
+    const route = viaFunnel ? 'fixed link' : viaTunnel ? 'public link' : local ? 'this computer' : 'network';
+    return { ip, route: route as AccessEntry['route'], agent: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+  };
+  /** Re-reads Tailscale's funnel; a changed host name changes which Host headers are accepted. */
+  let funnelReadAt = 0;
+  const refreshFunnel = async () => {
+    if (closing) return;
+    funnelReadAt = Date.now();
+    try { await funnel.refresh(port()); } catch (e) { console.error('[agent-worlds] tailscale', (e as Error).message); }
+    allowed = null;
+  };
+  /**
+   * A *.ts.net host from tailscaled that isn't the known funnel host: the funnel may have come up after this server
+   * (tailscaled still starting at boot, or turned on from the command line). Ask Tailscale again, at most every 5 s.
+   */
+  const lateFunnel = async (req: IncomingMessage) => {
+    const sock = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    if (!(sock === '127.0.0.1' || sock === '::1') || !/\.ts\.net$/i.test(req.headers.host ?? '') || Date.now() - funnelReadAt < 5_000) return false;
+    await refreshFunnel();
+    return hostOk(req);
   };
   const logAccess = (req: IncomingMessage, via: string, ok: boolean, device: string | null = null) => access.add({ at: Date.now(), device, via, ok, ...client(req) });
   const addresses = opts.phoneAddresses ?? phoneAddresses;
@@ -577,7 +606,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (allowed) return allowed;
     const p = port();
     const hp = (h: string) => `${h.includes(':') ? `[${h}]` : h}:${p}`;
-    const set = new Set([...cfg.listen.map(hp), `localhost:${p}`, `127.0.0.1:${p}`, `[::1]:${p}`, ...cfg.extraHosts, ...(tunnel.host() ? [tunnel.host()!] : [])].map((h) => h.toLowerCase()));
+    const set = new Set([...cfg.listen.map(hp), `localhost:${p}`, `127.0.0.1:${p}`, `[::1]:${p}`, ...cfg.extraHosts, ...(tunnel.host() ? [tunnel.host()!] : []), ...(funnel.host ? [funnel.host] : [])].map((h) => h.toLowerCase()));
     if (servers[0].listening) allowed = set;
     return set;
   };
@@ -607,7 +636,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     const url = new URL(req.url ?? '/', 'http://x');
     const method = req.method ?? 'GET';
 
-    if (!hostOk(req)) return send(res, 421, { error: 'unknown host; add it to extraHosts in the config' });
+    if (!hostOk(req) && !(await lateFunnel(req))) return send(res, 421, { error: 'unknown host; add it to extraHosts in the config' });
     if (url.pathname === '/' && url.searchParams.has('token')) {
       if (!same(url.searchParams.get('token'), token)) { logAccess(req, 'link with token', false); return sendHtml(res, 401, BAD_TOKEN_PAGE); }
       return login(req, res, 'link with token');
@@ -929,7 +958,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       } catch (e) { resuming.delete(b.sessionId); return send(res, 422, { error: (e as Error).message }); }
     }
     if (url.pathname === '/api/phone' && method === 'GET') {
-      return send(res, 200, { port: port(), addresses: addresses().map((a) => ({ ...a, allowed: cfg.listen.includes(a.address) })), firewall: await (opts.detectFirewall ?? detectFirewall)(), lanReached: access.entries.some((e) => e.route === 'network'), passwordSet: password.isSet(), cloudflared: !!cloudflared(), canInstall: !!opts.installCloudflared || !!cloudflaredAsset(), tunnel: tunnel.url });
+      await refreshFunnel();
+      return send(res, 200, { funnel: { installed: !!funnel.name || !!(opts.tailscale !== undefined ? opts.tailscale : findTailscale()), name: funnel.name, url: funnel.url(), enableUrl: funnel.enableUrl }, port: port(), addresses: addresses().map((a) => ({ ...a, allowed: cfg.listen.includes(a.address) })), firewall: await (opts.detectFirewall ?? detectFirewall)(), lanReached: access.entries.some((e) => e.route === 'network'), passwordSet: password.isSet(), cloudflared: !!cloudflared(), canInstall: !!opts.installCloudflared || !!cloudflaredAsset(), tunnel: tunnel.url });
     }
     if (url.pathname === '/api/access' && method === 'GET') {
       return send(res, 200, { devices: access.devices(), entries: access.entries.slice(0, 100), you: cookie(req, 'aw_dev') });
@@ -942,6 +972,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     if (url.pathname === '/api/password' && method === 'DELETE') {
       tunnel.stop(); allowed = null; // no password, no public link
+      try { await funnel.stop(port()); } catch (e) { allowed = null; return send(res, 502, { error: `the fixed link may still be on, so the password stays: ${(e as Error).message}` }); }
+      allowed = null;
       password.clear();
       return send(res, 200, { ok: true });
     }
@@ -958,6 +990,17 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       try { const u = await tunnel.start(bin, port()); allowed = null; return send(res, 200, { url: u }); }
       catch (e) { return send(res, 502, { error: (e as Error).message }); }
     }
+    if (url.pathname === '/api/funnel' && method === 'POST') {
+      const b = await readBody(req);
+      try {
+        if (b.on !== true) { await funnel.stop(port()); allowed = null; return send(res, 200, { url: null }); }
+        if (!password.isSet()) return send(res, 400, { error: 'set a password first: the link is reachable from the internet' });
+        const u = await funnel.start(port()); allowed = null;
+        // the password was removed while this was starting: no password, no public link
+        if (!password.isSet()) { await funnel.stop(port()); allowed = null; return send(res, 400, { error: 'the password was removed, so the link was turned off again' }); }
+        return send(res, 200, { url: u });
+      } catch (e) { allowed = null; return send(res, 502, { error: (e as Error).message, enableUrl: funnel.enableUrl }); }
+    }
     if (url.pathname === '/api/phone/allow' && method === 'POST') {
       const b = await readBody(req);
       if (typeof b.address !== 'string' || !addresses().some((a) => a.address === b.address)) return send(res, 400, { error: 'not a network address of this computer' });
@@ -967,6 +1010,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (url.pathname === '/api/phone/pair' && method === 'POST') {
       const b = await readBody(req);
       const viaTunnel = b.address === 'tunnel' && tunnel.url;
+      if (b.address === 'funnel' && funnel.host) { const { code, expiresAt } = pairing.issue(); return send(res, 200, { url: `${funnel.url()}/pair/${code}`, expiresAt }); }
       if (!viaTunnel && (typeof b.address !== 'string' || !cfg.listen.includes(b.address) || !addresses().some((a) => a.address === b.address))) return send(res, 400, { error: 'phones are not allowed on that address' });
       const { code, expiresAt } = pairing.issue();
       return send(res, 200, { url: viaTunnel ? `${tunnel.url}/pair/${code}` : `http://${b.address}:${port()}/pair/${code}`, expiresAt });
@@ -1254,10 +1298,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     });
   };
 
-  const onUpgrade = (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+  const onUpgrade = async (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const reject = (code: number, text: string) => { socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`); };
-    if (!hostOk(req)) return reject(421, 'Misdirected Request');
+    if (!hostOk(req) && !(await lateFunnel(req))) return reject(421, 'Misdirected Request');
     if (!originOk(req)) return reject(403, 'Forbidden');
     if (!authed(req)) return reject(401, 'Unauthorized');
     if (url.pathname === '/ws') {
@@ -1771,7 +1815,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       return Promise.all(servers.map((srv, i) => new Promise<void>((ok, fail) => {
         srv.once('error', fail);
         srv.listen(cfg.port, cfg.listen[i], () => ok());
-      }))).then(() => {});
+      }))).then(() => { void refreshFunnel(); }); // the fixed link outlives this server (tailscaled keeps it)
     },
     close(): Promise<void> {
       closing = true;

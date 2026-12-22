@@ -211,7 +211,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
         <button class="hdr-btn" @click="ui.recentRepo = null; ui.recentOpen = true"><kbd>R</kbd> Recent sessions</button>
         <button class="hdr-btn toggle" :aria-pressed="!prefs.muted" title="Sound for new requests (M)" @click="onMute"><i aria-hidden="true" />Sound {{ prefs.muted ? 'off' : 'on' }}</button>
         <button v-if="notifySupported" class="hdr-btn toggle" :aria-pressed="prefs.notify" @click="onNotify"><i aria-hidden="true" />Notifications {{ prefs.notify ? 'on' : 'off' }}</button>
-        <button class="hdr-btn" @click="ui.phoneOpen = true">Connect a phone</button>
+        <button class="hdr-btn" @click="ui.phoneOpen = true">Connect a device</button>
         <button class="hdr-btn" aria-label="Keyboard shortcuts" @click="help = true"><kbd>?</kbd> Shortcuts</button>
       </div>
     </header>

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { encode } from 'uqr'
 import type { AccessInfo, PhoneInfo } from '../types'
-import { accessLog, allowPhones, clearPassword, installCloudflared, pairPhone, phoneInfo, setPassword, setTunnel, state } from '../store'
+import { accessLog, allowPhones, clearPassword, installCloudflared, pairPhone, phoneInfo, setFunnel, setPassword, setTunnel, state } from '../store'
 import { ageText, deviceText } from '../logic'
 
 const emit = defineEmits<{ close: [] }>()
@@ -12,7 +12,7 @@ const error = ref('')
 const busy = ref(false)
 const pw = ref('')
 const changingPw = ref(false)
-/** The one-time login link currently shown as a QR code ('tunnel' for the public link). */
+/** The one-time login link currently shown as a QR code ('tunnel' for the public link, 'funnel' for the fixed one). */
 const code = ref<{ address: string; url: string; expiresAt: number } | null>(null)
 const now = ref(Date.now())
 const tick = setInterval(() => { now.value = Date.now() }, 1000)
@@ -69,8 +69,19 @@ async function savePassword() {
 }
 async function removePassword() {
   if ((await run(clearPassword())) === null) return
-  if (code.value?.address === 'tunnel') code.value = null
+  if (code.value?.address === 'tunnel' || code.value?.address === 'funnel') code.value = null
   await load()
+}
+async function fixedLink(on: boolean) {
+  await run(setFunnel(on))
+  if (!on && code.value?.address === 'funnel') code.value = null
+  await load() // after a refusal too: it brings the page that allows Funnel
+}
+const copied = ref(false)
+function copyLink(url: string) {
+  copy(url)
+  copied.value = true
+  setTimeout(() => { copied.value = false }, 2000)
 }
 const installing = ref(false)
 async function install() {
@@ -89,8 +100,8 @@ onMounted(load)
 
 <template>
   <div class="overlay" @click.self="emit('close')">
-    <div class="dialog phone" role="dialog" aria-modal="true" aria-label="Connect a phone">
-      <h2>Connect a phone</h2>
+    <div class="dialog phone" role="dialog" aria-modal="true" aria-label="Connect a device">
+      <h2>Connect a phone or computer</h2>
       <div v-if="elsewhere" class="here">
         <p><b>You're already connected on this device.</b></p>
         <p class="why">To come back later, add this page to your home screen: in the browser menu, choose <b>Add to Home Screen</b>. It stays logged in for a year.</p>
@@ -139,13 +150,13 @@ onMounted(load)
         </section>
 
         <section class="route">
-          <h3>From anywhere, with a public link <small v-if="info.tunnel" class="on">on</small><small v-else>off</small></h3>
-          <p class="why">A secure https link that works on any network, with nothing to install on the phone. Anyone who has the link reaches a login page, so it needs a password. The link changes, and switches off, whenever the server restarts.</p>
+          <h3>From anywhere <small v-if="info.funnel.url || info.tunnel" class="on">on</small><small v-else>off</small></h3>
+          <p class="why">A secure https link that works on any network, from a phone or another computer, with nothing to install there. Anyone who has the link reaches a login page, so it needs a password.</p>
 
           <div class="step">
             <span class="lbl">1. Password</span>
             <template v-if="info.passwordSet && !changingPw">
-              <p class="why">Password is set. <button class="linkbtn" @click="changingPw = true">Change</button> · <button class="linkbtn" :disabled="busy" @click="removePassword">Remove (also turns the link off)</button></p>
+              <p class="why">Password is set. <button class="linkbtn" @click="changingPw = true">Change</button> · <button class="linkbtn" :disabled="busy" @click="removePassword">Remove (also turns the links off)</button></p>
             </template>
             <form v-else class="reply" @submit.prevent="savePassword">
               <input v-model="pw" class="reply-in" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" aria-label="New password">
@@ -154,7 +165,35 @@ onMounted(load)
           </div>
 
           <div class="step">
-            <span class="lbl">2. Link</span>
+            <span class="lbl">2. Fixed link <small class="on">recommended</small></span>
+            <template v-if="!info.funnel.installed">
+              <p class="why">One address that stays the same, also after restarts. It uses the free Tailscale app on <b>this computer only</b>: <a href="https://tailscale.com/download" target="_blank" rel="noopener">tailscale.com/download</a>. Sign in, then <button class="linkbtn" :disabled="busy" @click="load">check again</button>.</p>
+            </template>
+            <template v-else-if="!info.funnel.name">
+              <p class="why">Tailscale is installed but not signed in. Run <code>tailscale up</code> on this computer, then <button class="linkbtn" :disabled="busy" @click="load">check again</button>.</p>
+            </template>
+            <template v-else-if="info.funnel.url">
+              <p class="why">On: <code>{{ info.funnel.url }}</code>. This is the address to save: the same every day, and it stays on after restarts. Open it on your phone or another computer and log in with your password. On a phone you can also scan a one-time code instead of typing the password.</p>
+              <div class="addr">
+                <button v-if="code?.address !== 'funnel'" class="btn primary" :disabled="busy" @click="showCode('funnel')">Show the code</button>
+                <button class="btn" @click="copyLink(info.funnel.url!)">{{ copied ? 'Copied' : 'Copy link' }}</button>
+                <button class="btn danger" :disabled="busy" @click="fixedLink(false)">Turn off the fixed link</button>
+              </div>
+            </template>
+            <template v-else>
+              <p class="why">Puts this computer at <code>https://{{ info.funnel.name }}</code>. The address never changes and stays on after restarts, until you turn it off. The first time, Tailscale may ask you to allow public links once in your Tailscale account (it calls them Funnel).</p>
+              <div v-if="info.funnel.enableUrl" class="hint">
+                <p><b>One step in your Tailscale account first</b></p>
+                <p class="why">Your Tailscale network doesn't allow public links (Funnel) yet. <a :href="info.funnel.enableUrl" target="_blank" rel="noopener">Allow it for this computer</a> in Tailscale, then turn the link on again.</p>
+              </div>
+              <button class="btn primary" :disabled="busy || !info.passwordSet" @click="fixedLink(true)">{{ busy ? 'Turning on…' : 'Turn on the fixed link' }}</button>
+              <p v-if="!info.passwordSet" class="soon">Set a password first.</p>
+            </template>
+          </div>
+
+          <div class="step">
+            <span class="lbl">3. Or a temporary link</span>
+            <p class="why">No Tailscale needed, but the address changes, and switches off, whenever the server restarts.</p>
             <template v-if="!info.cloudflared">
               <p class="why">The link uses Cloudflare's free <b>cloudflared</b> program on this computer. No account and no admin rights: it goes into your own <code>~/.local/bin</code>.</p>
               <button v-if="info.canInstall" class="btn primary" :disabled="busy" @click="install">{{ installing ? 'Installing… (about 40 MB)' : 'Install cloudflared' }}</button>
@@ -173,11 +212,11 @@ onMounted(load)
               </div>
             </template>
             <template v-else>
-              <button class="btn primary" :disabled="busy || !info.passwordSet" @click="publicLink(true)">{{ busy ? 'Starting…' : 'Turn on the public link' }}</button>
+              <button class="btn" :disabled="busy || !info.passwordSet" @click="publicLink(true)">{{ busy ? 'Starting…' : 'Turn on the public link' }}</button>
               <p v-if="!info.passwordSet" class="soon">Set a password first.</p>
             </template>
           </div>
-        <div v-if="code && qr && code.address === 'tunnel'" class="qr" role="group" aria-label="Login code for your phone">
+        <div v-if="code && qr && (code.address === 'tunnel' || code.address === 'funnel')" class="qr" role="group" aria-label="Login code for your phone">
           <svg :viewBox="`0 0 ${qr.size} ${qr.size}`" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect :width="qr.size" :height="qr.size" fill="#fff" /><path :d="qr.d" fill="#000" /></svg>
           <div>
             <template v-if="left > 0">

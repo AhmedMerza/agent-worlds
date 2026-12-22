@@ -238,9 +238,9 @@ Code and Codex conversations; other agents open in their terminal.
 
 <img src="docs/media/phone.png" alt="Phone layout with the inbox tab open" width="280">
 
-### Connect a phone
+### Connect a phone or computer
 
-Press **Connect a phone** in the header. Nothing is reachable from other devices until you turn it on:
+Press **Connect a device** in the header. Nothing is reachable from other devices until you turn it on:
 
 - **At the office, on the same Wi-Fi** (the default route): **Allow phones** starts answering on this
   computer's network address (remembered in `listen`). Plain HTTP, so only on a network you trust.
@@ -252,6 +252,12 @@ Press **Connect a phone** in the header. Nothing is reachable from other devices
   official release into `~/.local/bin` (no account, no admin rights; or install it yourself). Anyone
   with the link reaches a login page; the password protects it, and 5 wrong tries lock logins for 15
   minutes. The link changes, and is off, after every server restart. **Turn off** closes it at once.
+- **From anywhere, with a fixed link** (opt-in, recommended): set a password, then **Turn on the fixed link**.
+  It uses Tailscale Funnel to put this computer at `https://<machine>.<tailnet>.ts.net`, the same address
+  every day. Tailscale is needed on this computer only; the phone or other computer just opens the link and
+  logs in with the password. Tailscale keeps the link on across restarts until you press **Turn off the fixed link** (removing the
+  password turns it off too). The first time, Tailscale may ask you to allow Funnel for your tailnet: the
+  dialog shows the page to do that. If Tailscale says access is denied, run `sudo tailscale set --operator=$USER` once.
 - **Tailscale** (private alternative): needs the Tailscale app on this computer *and* the phone.
 
 Then scan the QR code with the phone's camera: it logs the phone in, with no token to type. Each code
@@ -705,7 +711,7 @@ Other environment variables: `AGENT_WORLDS_HOME` (config folder) and `AGENT_WORL
 
 - The server binds `127.0.0.1` by default. **Do not expose it on a network**: the terminal view
   is a full shell as your user, and allowing a permission runs commands on your machine. If you
-  add an address to `listen` for phone use (**Connect a phone** does this for you), prefer one only
+  add an address to `listen` for phone use (**Connect a device** does this for you), prefer one only
   you can reach (a private VPN such as Tailscale). A LAN address is plain HTTP: anyone on that
   network who can watch the traffic can take the login cookie, and with it your shell.
 - **Why a token on localhost?** Anyone else logged in to the same machine can reach `127.0.0.1`,

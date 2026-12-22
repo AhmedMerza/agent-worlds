@@ -124,7 +124,9 @@ export interface FsEntry { name: string; path: string; isRepo: boolean }
 export interface FsListing { path: string; parent: string | null; entries: FsEntry[] }
 
 /** GET /api/phone: addresses a phone could use, and whether phones are allowed on each. */
-export type PhoneInfo = { port: number; addresses: { address: string; kind: 'tailscale' | 'lan'; iface: string; allowed: boolean }[]; passwordSet: boolean; cloudflared: boolean; canInstall?: boolean; firewall?: 'firewalld' | 'ufw' | null; lanReached?: boolean; tunnel: string | null }
+export type PhoneInfo = { port: number; addresses: { address: string; kind: 'tailscale' | 'lan'; iface: string; allowed: boolean }[]; passwordSet: boolean; cloudflared: boolean; canInstall?: boolean; firewall?: 'firewalld' | 'ufw' | null; lanReached?: boolean; tunnel: string | null
+  /** The fixed link (Tailscale Funnel). name: this machine's Tailscale name; enableUrl: the page that allows Funnel on the tailnet. */
+  funnel: { installed: boolean; name: string | null; url: string | null; enableUrl: string | null } }
 /** GET /api/sessions/:id/history: the conversation from the transcript, oldest first. */
 export type Turn = { who: 'you' | 'claude' | 'step'; text: string }
 /** GET /api/access: devices that signed in and every sign-in or failed try, newest first. `you` is this browser's device id. */

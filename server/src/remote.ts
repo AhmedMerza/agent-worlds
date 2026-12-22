@@ -78,7 +78,7 @@ export class Tunnel {
   host(): string | null { return this.url ? new URL(this.url).host : null; }
 }
 
-export type AccessEntry = { at: number; device: string | null; ip: string; route: 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string };
+export type AccessEntry = { at: number; device: string | null; ip: string; route: 'fixed link' | 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string };
 
 /** Who signed in (or tried), from where and how; plus each device's last visit. Kept in <home>/access.json, newest 500. */
 export class AccessLog {
@@ -156,3 +156,86 @@ export async function installCloudflared(dir = join(homedir(), '.local', 'bin'),
 const run = (cmd: string, args: string[]) => new Promise<void>((ok, fail) => {
   execFile(cmd, args, { timeout: 30_000 }, (err) => (err ? fail(new Error(`${cmd} ${args[0]} failed: ${err.message}`)) : ok()));
 });
+
+/** tailscale on PATH (or the macOS app's CLI), else null. */
+export function findTailscale(): string | null {
+  for (const dir of (process.env.PATH ?? '').split(':')) if (dir && existsSync(join(dir, 'tailscale'))) return join(dir, 'tailscale');
+  const mac = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
+  return existsSync(mac) ? mac : null;
+}
+
+/** Runs a command; resolves with its output and exit code, never rejects (Tailscale explains itself in its output). */
+const capture = (cmd: string, args: string[], timeout = 20_000) => new Promise<{ code: number; out: string }>((ok) => {
+  execFile(cmd, args, { timeout }, (err, stdout, stderr) => ok({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: `${stdout ?? ''}${stderr ?? ''}` }));
+});
+
+/**
+ * Tailscale Funnel: a fixed https://<machine>.<tailnet>.ts.net address to this server, open to the internet.
+ * tailscaled keeps it (`--bg`), so it outlives a restart of this server or the computer, until turned off.
+ * Calls run one at a time, so a slow status read never overwrites what a later start or stop found.
+ */
+export class Funnel {
+  /** This machine's Tailscale name, e.g. aidev.tail1234.ts.net; null when Tailscale is missing or logged out. */
+  name: string | null = null;
+  /** Set while the funnel's root on :443 points at this server. */
+  host: string | null = null;
+  /** The admin page to visit when the tailnet does not allow Funnel yet. */
+  enableUrl: string | null = null;
+  private bin: () => string | null;
+  private queue: Promise<unknown> = Promise.resolve();
+  constructor(bin: () => string | null) { this.bin = bin; }
+  url(): string | null { return this.host ? `https://${this.host}` : null; }
+  private one<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  /** Re-reads Tailscale. Throws, keeping what was known, when Tailscale can't be asked (daemon down, timeout). */
+  refresh(port: number): Promise<void> { return this.one(() => this.read(port).then(() => {})); }
+
+  /** The :443 web config for this machine, after updating name and host. */
+  private async read(port: number): Promise<Record<string, any>> {
+    const bin = this.bin();
+    if (!bin) { this.name = this.host = null; return {}; }
+    const [st, fs] = await Promise.all([capture(bin, ['status', '--json']), capture(bin, ['funnel', 'status', '--json'])]);
+    let status: any, cfg: any;
+    try { status = JSON.parse(st.out); cfg = JSON.parse(fs.out) ?? {}; }
+    catch { throw new Error(`cannot read Tailscale's status: ${(st.code ? st.out : fs.out).trim().split('\n')[0] || 'no answer'}`); }
+    const name = String(status.Self?.DNSName ?? '').replace(/\.$/, '') || null; // none while logged out
+    const handlers: Record<string, any> = cfg.Web?.[`${name}:443`]?.Handlers ?? {};
+    this.name = name;
+    this.host = name && cfg.AllowFunnel?.[`${name}:443`] && handlers['/']?.Proxy === `http://127.0.0.1:${port}` ? name : null;
+    return handlers;
+  }
+
+  start(port: number): Promise<string> {
+    return this.one(async () => {
+      const bin = this.bin();
+      if (!bin) throw new Error('Tailscale is not installed on this computer');
+      const root = (await this.read(port))['/'];
+      if (this.host) return this.url()!;
+      if (root && root.Proxy !== `http://127.0.0.1:${port}`) throw new Error(`Tailscale already serves something else at https://${this.name}/ (${root.Proxy ?? 'not this server'}); turn that off first`);
+      const r = await capture(bin, ['funnel', '--bg', `http://127.0.0.1:${port}`]);
+      await this.read(port);
+      if (this.host) { this.enableUrl = null; return this.url()!; }
+      const enable = r.out.match(/https:\/\/login\.tailscale\.com\/\S+/);
+      if (enable) { this.enableUrl = enable[0]; throw new Error('Funnel is not allowed on your Tailscale network yet'); }
+      throw new Error(r.out.trim().split('\n').slice(0, 4).join(' ') || `tailscale funnel failed (${r.code})`);
+    });
+  }
+
+  /** Turns the funnel off only when its root is this server and nothing else shares :443 (that is someone else's). */
+  stop(port: number): Promise<void> {
+    return this.one(async () => {
+      const bin = this.bin();
+      if (!bin) return;
+      const handlers = await this.read(port);
+      if (!this.host) return;
+      if (Object.keys(handlers).length > 1) throw new Error(`other services share https://${this.name}; turn off this server's part with the tailscale command`);
+      const r = await capture(bin, ['funnel', '--https=443', 'off']);
+      await this.read(port);
+      if (this.host) throw new Error(r.out.trim() || 'tailscale funnel off failed');
+    });
+  }
+}
