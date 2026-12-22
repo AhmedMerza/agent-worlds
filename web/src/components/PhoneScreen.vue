@@ -15,6 +15,13 @@ const emit = defineEmits<{ changed: [] }>()
 
 type Status = 'connecting' | 'waiting' | 'live' | 'taken' | 'error' | 'unsupported'
 const status = ref<Status>('VideoDecoder' in window ? 'connecting' : 'unsupported')
+/** Browsers offer the video decoder only on https or this computer: a plain http address on the network has none. */
+const insecure = !window.isSecureContext
+/** A finger, not a mouse: the hints say tap, not click. */
+const touch = matchMedia('(pointer: coarse)').matches
+const frame = ref<HTMLElement | null>(null)
+const canFull = !!document.fullscreenEnabled
+function fullScreen() { void frame.value?.requestFullscreen().catch(() => {}) }
 const message = ref('')
 const size = ref({ width: 0, height: 0 })
 const control = ref(false)
@@ -110,6 +117,7 @@ let pending: { x: number; y: number } | null = null
 function pointer(e: PointerEvent, a: 0 | 1 | 2) {
   if (!control.value || !size.value.width) return
   const p = toVideo(e.clientX, e.clientY, canvas.value!.getBoundingClientRect(), size.value.width, size.value.height)
+  if (a !== 2) pending = null // a queued move must not arrive after the lift
   if (a === 0) { canvas.value!.setPointerCapture(e.pointerId); canvas.value!.focus() }
   if (a === 2) {
     if (!(e.buttons & 1)) return
@@ -149,14 +157,14 @@ async function screenshot() {
   shooting.value = false
 }
 const buttons: { label: string; msg: ControlMsg }[] = [
-  { label: 'Back', msg: { t: 'back' } }, { label: 'Home', msg: { t: 'key', k: 'home' } }, { label: 'Apps', msg: { t: 'key', k: 'appSwitch' } },
+  { label: 'Back', msg: { t: 'back' } }, { label: 'Home', msg: { t: 'key', k: 'home' } }, { label: 'Recents', msg: { t: 'key', k: 'appSwitch' } },
   { label: 'Rotate', msg: { t: 'rotate' } }, { label: 'Wake', msg: { t: 'key', k: 'wakeup' } },
 ]
 </script>
 
 <template>
   <section class="pscreen" :aria-label="`${phone.name} screen`">
-    <div class="pscreen-frame" :style="{ aspectRatio: ratio }">
+    <div ref="frame" class="pscreen-frame" :style="{ aspectRatio: ratio }">
       <canvas
         ref="canvas" :class="{ hidden: status !== 'live', ctl: control }" :tabindex="control ? 0 : -1"
         :aria-label="control ? `${phone.name} screen: click to tap, drag to swipe, type when focused` : `${phone.name} screen, view only`"
@@ -175,8 +183,8 @@ const buttons: { label: string; msg: ControlMsg }[] = [
           <button class="btn primary" @click="connect">Show it here</button>
         </template>
         <template v-else-if="status === 'unsupported'">
-          <b>This browser can't play the live screen.</b>
-          <span class="soon">Use Chrome, Edge, or Safari 16.4 or newer. Screenshots still work.</span>
+          <b>This browser can't play the live screen{{ insecure ? ' on this address' : '' }}.</b>
+          <span class="soon">{{ insecure ? 'Browsers only play it over https or on this computer. Open Agent Worlds through the fixed link instead. Screenshots work here.' : 'Use Chrome, Edge, or Safari 16.4 or newer. Screenshots still work.' }}</span>
         </template>
         <template v-else>
           <b>The screen stopped.</b>
@@ -205,8 +213,10 @@ const buttons: { label: string; msg: ControlMsg }[] = [
       <div class="pscreen-btns" role="group" aria-label="Phone buttons">
         <button v-for="b in buttons" :key="b.label" class="btn" :disabled="!control || status !== 'live'" @click="send(b.msg)">{{ b.label }}</button>
         <button class="btn" :disabled="shooting" @click="screenshot">{{ shooting ? 'Taking…' : 'Screenshot' }}</button>
+        <button v-if="canFull" class="btn" :disabled="status !== 'live'" @click="fullScreen">Full screen</button>
       </div>
       <p v-if="!control" class="soon">The phone buttons need "Allow tap and type".</p>
+      <p v-else-if="touch" class="soon">Tap the screen to tap the phone, drag to swipe. Recents shows the apps that are open.</p>
       <p v-else class="soon">Click the screen to tap, drag to swipe. With the screen focused, your keyboard types into the phone and Esc is Back.</p>
       <p v-if="message && status !== 'error'" class="err" role="alert">{{ message }}</p>
     </div>

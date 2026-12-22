@@ -9,6 +9,7 @@ const emit = defineEmits<{ close: [] }>()
 const box = ref<HTMLElement | null>(null)
 const img = ref<HTMLImageElement | null>(null)
 const zoomed = ref(false)
+const tapWord = matchMedia('(pointer: coarse)').matches ? 'tap' : 'click'
 let drag: { x: number; y: number; left: number; top: number; moved: boolean } | null = null
 
 async function toggle(e: MouseEvent) {
@@ -47,7 +48,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); back?.focu
 <template>
   <div class="viewer" role="dialog" aria-modal="true" :aria-label="alt">
     <div class="viewer-bar">
-      <span class="viewer-hint">{{ zoomed ? 'Drag to move around · click to fit' : 'Click where you want to zoom in' }}</span>
+      <span class="viewer-hint">{{ zoomed ? `Drag to move around · ${tapWord} to fit` : `${tapWord[0].toUpperCase() + tapWord.slice(1)} where you want to zoom in` }}</span>
       <a class="btn" :href="src" target="_blank" rel="noopener">Open original</a>
       <a class="btn" :href="src" :download="name ?? 'screenshot.png'">Download</a>
       <button ref="closeBtn" class="btn" @click="emit('close')">Close</button>

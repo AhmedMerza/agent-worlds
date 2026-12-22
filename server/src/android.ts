@@ -95,7 +95,8 @@ export class Phones {
   setControl(serial: string, on: boolean): void {
     if (on) this.control[serial] = true; else delete this.control[serial];
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    writeFileSync(this.file, JSON.stringify({ control: this.control }) + '\n', { mode: 0o600 });
+    writeFileSync(`${this.file}.tmp`, JSON.stringify({ control: this.control }) + '\n', { mode: 0o600 });
+    renameSync(`${this.file}.tmp`, this.file);
   }
   /** A full-size PNG of the screen (read-only: screencap). */
   async screenshot(serial: string): Promise<Buffer> {
@@ -168,8 +169,9 @@ export const control = {
   },
   text(s: string): Buffer {
     // At most 300 bytes (scrcpy's limit), cut between characters, never inside one.
-    let t = Buffer.from(s, 'utf8');
-    while (t.length > 300) t = Buffer.from((s = [...s].slice(0, -1).join('')), 'utf8');
+    const chars = [...s].slice(0, 300); // 300 characters are at least 300 bytes
+    let t = Buffer.from(chars.join(''), 'utf8');
+    while (t.length > 300) { chars.pop(); t = Buffer.from(chars.join(''), 'utf8'); }
     const b = Buffer.alloc(5 + t.length); b[0] = 1; b.writeUInt32BE(t.length, 1); t.copy(b, 5); return b;
   },
   /** A finger (scrcpy's generic finger pointer id) at x,y on a w×h frame. */
@@ -177,7 +179,8 @@ export const control = {
     const b = Buffer.alloc(32);
     b[0] = 2; b[1] = action;
     b.writeBigUInt64BE(0xfffffffffffffffen, 2);
-    b.writeInt32BE(Math.round(x), 10); b.writeInt32BE(Math.round(y), 14);
+    const clamp = (v: number, max: number) => Math.min(Math.max(0, Math.round(v)), Math.max(0, max - 1));
+    b.writeInt32BE(clamp(x, w), 10); b.writeInt32BE(clamp(y, h), 14);
     b.writeUInt16BE(w, 18); b.writeUInt16BE(h, 20);
     b.writeUInt16BE(action === ACTION.up ? 0 : 0xffff, 22);
     return b; // action button and buttons 0: a touch, not a mouse
@@ -204,8 +207,11 @@ export class Screen extends EventEmitter {
     const scid = randomInt(0, 0x7fffffff).toString(16).padStart(8, '0');
     // Its own file per run: the server deletes its file when it exits, which must not hit a newer run's.
     const remoteJar = `/data/local/tmp/agent-worlds-scrcpy-${scid}.jar`;
+    // stop() may come while any step below is waiting: each step checks, and cleanup() undoes what exists so far.
     await run(this.adb, [...s, 'push', this.jar, remoteJar], 30_000);
+    if (this.stopped) return;
     this.port = (await run(this.adb, [...s, 'forward', 'tcp:0', `localabstract:scrcpy_${scid}`])).trim();
+    if (this.stopped) return this.cleanup();
     const args = [
       `scid=${scid}`, 'log_level=info', 'tunnel_forward=true', 'audio=false', `control=${this.o.control}`,
       'video_codec=h264', `max_size=${this.o.maxSize}`, `video_bit_rate=${this.o.bitRate}`, 'max_fps=30',
@@ -221,13 +227,14 @@ export class Screen extends EventEmitter {
 
     const parser = new VideoParser();
     this.video = await this.firstSocket();
-    if (this.stopped) return;
+    if (this.stopped) return this.cleanup();
     this.video.on('data', (b: Buffer) => { for (const e of parser.push(b)) this.emit('video', e); });
     this.video.once('close', () => this.end(this.lastError() ?? 'the screen connection closed'));
     this.video.on('error', () => {});
     this.video.resume();
     if (this.o.control) {
       this.ctl = await this.socket();
+      if (this.stopped) return this.cleanup();
       this.ctl.on('data', () => {}); // device messages (clipboard), unused
       this.ctl.on('error', () => {});
     }
@@ -242,10 +249,16 @@ export class Screen extends EventEmitter {
   private end(reason: string | null): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.cleanup();
+    this.emit('end', reason);
+  }
+  /** Closes the sockets, ends the phone's server and removes the adb forward; safe to call again. */
+  private cleanup(): void {
     this.video?.destroy(); this.ctl?.destroy();
     this.proc?.kill();
-    if (this.port) run(this.adb, ['-s', this.serial, 'forward', '--remove', `tcp:${this.port}`]).catch(() => {});
-    this.emit('end', reason);
+    const port = this.port;
+    this.port = null;
+    if (port) run(this.adb, ['-s', this.serial, 'forward', '--remove', `tcp:${port}`]).catch(() => {});
   }
   private socket(): Promise<Socket> {
     return new Promise((ok, fail) => { const c = connect(Number(this.port), '127.0.0.1', () => ok(c)); c.once('error', fail); });

@@ -82,12 +82,13 @@ type Opts = {
 };
 
 /** This browser's id (aw_dev), only in the shape this server makes, so it is safe as a key. */
-const deviceId = (req: IncomingMessage) => { const d = cookie(req, 'aw_dev'); return d && /^[\w-]{6,40}$/.test(d) ? d : null; };
+const DEVICE_ID = /^[\w-]{6,40}$/;
+const deviceId = (req: IncomingMessage) => { const d = cookie(req, 'aw_dev'); return d && DEVICE_ID.test(d) ? d : null; };
 
 function cookie(req: IncomingMessage, name: string): string | null {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k === name) { try { return decodeURIComponent(v.join('=')); } catch { return null; } } // a bad %-escape is no cookie, not a crash
   }
   return null;
 }
@@ -548,6 +549,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const phones = new Phones(opts.home ?? homeDir(), () => (opts.adb !== undefined ? opts.adb : findAdb()));
   /** The open screen per phone: a new viewer takes it over (one encoder per phone). */
   const watching = new Map<string, WebSocket>();
+  /** Every running screen, so shutdown can end the phones' servers and adb forwards. */
+  const liveScreens = new Set<Screen>();
   let installed: string | null = null;
   const cloudflared = () => installed ?? (opts.cloudflared !== undefined ? opts.cloudflared : findCloudflared());
   /**
@@ -708,7 +711,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     const who = browser(req);
     // A browser still on the shared token gets its own secret the next time it loads the page.
-    if (who?.legacy && method === 'GET' && !url.pathname.startsWith('/api/')) res.setHeader('set-cookie', signInCookies(req, access.devices().find((d) => d.device === who.device)?.via ?? 'an older sign-in').cookies);
+    // Only on the page itself: its assets load in parallel, and each would mint a different secret.
+    if (who?.legacy && method === 'GET' && url.pathname === '/') res.setHeader('set-cookie', signInCookies(req, access.devices().find((d) => d.device === who.device)?.via ?? 'an older sign-in').cookies);
     else if (who?.device) access.touch(who.device, client(req));
 
     if (method === 'POST' && url.pathname === '/api/hook') {
@@ -1007,6 +1011,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     if (url.pathname === '/api/devices/phone-control' && method === 'POST') {
       const b = await readBody(req);
+      // Only a person in a signed-in browser: agents hold the shared token, and must not switch on input to a phone.
+      if (!browser(req)) return send(res, 403, { error: 'turn phone control on or off from a signed-in browser' });
       if (typeof b.serial !== 'string' || typeof b.on !== 'boolean') return send(res, 400, { error: 'serial and on required' });
       if (!(await phones.ready(b.serial))) return send(res, 404, { error: 'that phone is not connected' });
       phones.setControl(b.serial, b.on);
@@ -1024,7 +1030,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     if (url.pathname === '/api/devices/sign-out' && method === 'POST') {
       const b = await readBody(req);
-      if (typeof b.device !== 'string' || !/^[\w-]{6,40}$/.test(b.device)) return send(res, 400, { error: 'device required' });
+      if (!browser(req)) return send(res, 403, { error: 'sign a browser out from a signed-in browser' });
+      if (typeof b.device !== 'string' || !DEVICE_ID.test(b.device)) return send(res, 400, { error: 'device required' });
       const was = access.devices().find((d) => d.device === b.device);
       if (!access.signOut(b.device)) return send(res, 404, { error: 'that device is not signed in' });
       access.add({ at: Date.now(), device: b.device, via: 'the Devices page', ok: true, out: true, ...client(req), agent: was?.agent ?? '' });
@@ -1412,7 +1419,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     let behind = false;
     const fail = (message: string) => { if (ws.readyState === ws.OPEN) { ws.send(JSON.stringify({ type: 'error', message })); ws.close(1011); } };
     ws.on('close', () => { if (watching.get(serial) === ws) watching.delete(serial); screen?.stop(); });
-    ws.on('message', (raw, binary) => {
+    ws.on('message', (raw, binary) => { try { onInput(raw, binary); } catch (e) { console.error('[agent-worlds] screen input', (e as Error).message); } });
+    const onInput = (raw: import('ws').RawData, binary: boolean) => {
       if (!ctl || binary || !screen) return;
       let m: { t?: unknown; a?: unknown; x?: unknown; y?: unknown; k?: unknown; s?: unknown };
       try { m = JSON.parse(String(raw)); } catch { return; }
@@ -1422,11 +1430,14 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       else if (m.t === 'text' && typeof m.s === 'string' && m.s) screen.send(control.text(m.s));
       else if (m.t === 'back') { screen.send(control.back(ACTION.down)); screen.send(control.back(ACTION.up)); }
       else if (m.t === 'rotate') screen.send(control.rotate());
-    });
+    };
     try {
       const jar = opts.scrcpyServer ?? await scrcpyServer(opts.home ?? homeDir());
       if (ws.readyState !== ws.OPEN) return;
       screen = new Screen(adb, serial, jar, { maxSize: remote ? 1024 : 1920, bitRate: remote ? 3_000_000 : 8_000_000, control: ctl });
+      const s = screen;
+      liveScreens.add(s);
+      s.once('end', () => liveScreens.delete(s));
       screen.on('end', (reason: string | null) => { if (reason) fail(reason); else if (ws.readyState === ws.OPEN) ws.close(1000); });
       screen.on('video', (e: VideoEvent) => {
         if (ws.readyState !== ws.OPEN) return;
@@ -1945,7 +1956,9 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       stopWatch?.();
       direct.killAll();
       for (const s of [...store.sessions.values()]) store.remove(s);
-      for (const c of [...wss.clients, ...ptys.clients]) c.terminate();
+      for (const s of liveScreens) s.stop();
+      for (const c of [...wss.clients, ...ptys.clients, ...screens.clients]) c.terminate();
+      access.flush();
       return Promise.all(servers.map((srv) => new Promise<void>((ok) => { srv.close(() => ok()); srv.closeAllConnections(); }))).then(() => {});
     },
   };

@@ -81,7 +81,8 @@ export class Tunnel {
 /** A sign-in or failed try; `out` marks a browser signed out from the Devices page (ip and route are of who did it). */
 export type AccessEntry = { at: number; device: string | null; ip: string; route: 'fixed link' | 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string; out?: true };
 
-export type Browser = { device: string; first: number; last: number; ip: string; route: AccessEntry['route']; via: string; agent: string };
+/** legacy: signed in before browsers had their own secret, so it still holds the shared token (see signOut). */
+export type Browser = { device: string; first: number; last: number; ip: string; route: AccessEntry['route']; via: string; agent: string; legacy?: true };
 /** A browser's sign-in: only a hash of its secret is kept. */
 type BrowserSession = Browser & { hash: string };
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -138,11 +139,16 @@ export class AccessLog {
   /** Its cookie stops working at once; returns whether it was signed in. */
   signOut(device: string, at = Date.now()): boolean {
     const was = !!this.sessions[device] || (this.legacyOk(device) && this.legacy().some((b) => b.device === device));
+    if (!was) return false;
     delete this.sessions[device]; delete this.seen[device];
     this.out[device] = at;
+    // A cookie lives a year at most: older sign-outs no longer need remembering.
+    for (const [d, t] of Object.entries(this.out)) if (at - t > 366 * 86_400_000) delete this.out[d];
     this.save(true);
-    return was;
+    return true;
   }
+  /** Writes a pending save now (at shutdown). */
+  flush(): void { if (this.dirty) { clearTimeout(this.dirty); this.dirty = null; this.save(true); } }
   private firstSeen(device: string): number | undefined {
     let first: number | undefined;
     for (const e of this.entries) if (e.ok && e.device === device) first = e.at;
@@ -153,7 +159,9 @@ export class AccessLog {
       this.dirty = null;
       try {
         mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-        writeFileSync(this.file, JSON.stringify({ entries: this.entries, seen: this.seen, sessions: this.sessions, out: this.out }) + '\n', { mode: 0o600 });
+        // Written aside, then renamed: a crash mid-write must not lose every browser's sign-in.
+        writeFileSync(`${this.file}.tmp`, JSON.stringify({ entries: this.entries, seen: this.seen, sessions: this.sessions, out: this.out }) + '\n', { mode: 0o600 });
+        renameSync(`${this.file}.tmp`, this.file);
       } catch (e) { console.error('[agent-worlds] cannot save access log', (e as Error).message); }
     };
     if (now) { if (this.dirty) clearTimeout(this.dirty); write(); }
@@ -165,7 +173,7 @@ export class AccessLog {
     for (const e of [...this.entries].reverse()) {
       if (!e.ok || !e.device || this.sessions[e.device] || this.out[e.device]) continue;
       const d = by.get(e.device);
-      by.set(e.device, { device: e.device, first: d?.first ?? e.at, last: Math.max(this.seen[e.device] ?? 0, e.at), ip: e.ip, route: e.route, via: e.via, agent: e.agent });
+      by.set(e.device, { device: e.device, first: d?.first ?? e.at, last: Math.max(this.seen[e.device] ?? 0, e.at), ip: e.ip, route: e.route, via: e.via, agent: e.agent, legacy: true });
     }
     return [...by.values()];
   }

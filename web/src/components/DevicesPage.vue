@@ -92,6 +92,7 @@ async function signOut(b: Browser) {
                     <span class="soon">{{ [transport(p), p.android && `Android ${p.android}`].filter(Boolean).join(' · ') }}<template v-if="p.control"> · tap and type on</template></span>
                     <span v-if="phoneState(p)" class="warn-line">{{ phoneState(p) }}</span>
                   </span>
+                  <span v-if="p.state === 'device'" class="view-cue" aria-hidden="true">View screen ›</span>
                   <span v-if="p.battery !== null" class="battery" :title="`Battery ${p.battery}%`">
                     <span class="battery-cell" aria-hidden="true"><i :style="{ width: `${p.battery}%` }" :class="{ low: p.battery <= 15 }" /></span>{{ p.battery }}%
                   </span>
@@ -115,10 +116,11 @@ async function signOut(b: Browser) {
               </svg>
               <span class="dev-main">
                 <b>{{ deviceText(b.agent) }}<span v-if="b.device === info?.you" class="badge mgd">this browser</span></b>
+                <span v-if="b.legacy" class="warn-line">Signed in before each browser had its own sign-in: it still holds the shared key.</span>
                 <span class="soon"><span :class="['dev-seen', { online: online(b) }]">{{ seen(b) }}</span> · {{ ROUTE[b.route] ?? b.route }} · <bdi class="ip">{{ b.ip }}</bdi></span>
                 <span class="soon">Signed in {{ ageText(b.first, now) }} by {{ VIA[b.via] ?? b.via }}</span>
                 <span v-if="confirming === b.device" class="confirm" role="group" :aria-label="`Sign out ${deviceText(b.agent)}?`">
-                  <span>{{ b.device === info?.you ? 'Sign out this browser? You go to the sign-in page.' : 'Sign it out? It needs the password again, and its open pages close.' }}</span>
+                  <span>{{ b.device === info?.you ? 'Sign out this browser? You go to the sign-in page.' : b.legacy ? 'Sign it out? Its open pages close. It still holds the shared key, so someone who edits its cookies could get back in: if it was lost or stolen, change the shared key too.' : 'Sign it out? It needs the password again, and its open pages close.' }}</span>
                   <button class="btn danger" :disabled="busy === b.device" @click="signOut(b)">{{ busy === b.device ? 'Signing out…' : 'Sign out' }}</button>
                   <button class="btn" @click="confirming = null">Cancel</button>
                 </span>

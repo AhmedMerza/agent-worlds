@@ -14,10 +14,15 @@ export function avcCodec(config: Uint8Array): string | null {
   return null
 }
 
-/** A pointer on the drawn screen, in the phone's video pixels (clamped to the frame). */
+/**
+ * A pointer on the drawn screen, in the phone's video pixels (clamped to the frame). The picture is fitted inside the
+ * element (object-fit: contain, as in full screen), so bars around it are measured out.
+ */
 export function toVideo(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, w: number, h: number): { x: number; y: number } {
+  const scale = Math.min(rect.width / w, rect.height / h)
+  const left = rect.left + (rect.width - w * scale) / 2, top = rect.top + (rect.height - h * scale) / 2
   const clamp = (v: number, max: number) => Math.min(max - 1, Math.max(0, Math.round(v)))
-  return { x: clamp(((clientX - rect.left) / rect.width) * w, w), y: clamp(((clientY - rect.top) / rect.height) * h, h) }
+  return { x: clamp((clientX - left) / scale, w), y: clamp((clientY - top) / scale, h) }
 }
 
 export type ControlMsg = { t: 'touch'; a: 0 | 1 | 2; x: number; y: number } | { t: 'key'; k: string } | { t: 'text'; s: string } | { t: 'back' } | { t: 'rotate' }

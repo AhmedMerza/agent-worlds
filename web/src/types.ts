@@ -131,7 +131,7 @@ export type PhoneInfo = { port: number; addresses: { address: string; kind: 'tai
 export type Turn = { who: 'you' | 'claude' | 'step'; text: string }
 export type Route = 'this computer' | 'network' | 'fixed link' | 'public link'
 /** A browser signed in now: where it last came from and how it signed in. */
-export type Browser = { device: string; first: number; last: number; ip: string; route: Route; via: string; agent: string }
+export type Browser = { device: string; first: number; last: number; ip: string; route: Route; via: string; agent: string; legacy?: true }
 /** An Android phone adb sees. state 'device' = ready; control = tap and type allowed from the browser. */
 export type Phone = { serial: string; state: string; transport: 'usb' | 'wifi' | 'emulator'; name: string; android: string | null; battery: number | null; control: boolean }
 /** GET /api/devices: signed-in browsers (`you` = this one), every sign-in or failed try newest first, and phones. */

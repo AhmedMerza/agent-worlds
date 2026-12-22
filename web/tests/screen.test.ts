@@ -19,6 +19,11 @@ describe('toVideo', () => {
   it('scales the drawn size to the phone frame', () => {
     expect(toVideo(100 + 180, 50 + 400, rect, 1080, 2400)).toEqual({ x: 540, y: 1200 })
   })
+  it('measures out the bars when the picture is fitted into a wider box (full screen)', () => {
+    // 1080×2400 fitted into 1600×900: drawn 405×900, starting 597.5 px in
+    expect(toVideo(597.5 + 202.5, 450, { left: 0, top: 0, width: 1600, height: 900 }, 1080, 2400)).toEqual({ x: 540, y: 1200 })
+    expect(toVideo(100, 450, { left: 0, top: 0, width: 1600, height: 900 }, 1080, 2400).x).toBe(0)
+  })
   it('clamps a drag that leaves the screen', () => {
     expect(toVideo(0, 2000, rect, 1080, 2400)).toEqual({ x: 0, y: 2399 })
   })

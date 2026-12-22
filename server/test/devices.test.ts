@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { parseConfig } from '../src/config.ts';
 import { startServer } from '../src/server.ts';
 import { AccessLog } from '../src/remote.ts';
-import { VideoParser, control, parseDevices, parseInfo, ACTION } from '../src/android.ts';
+import { VideoParser, control, parseDevices, parseInfo, scrcpyServer, ACTION, SCRCPY_VERSION } from '../src/android.ts';
 import { tmp } from './fixtures.ts';
 
 const TOKEN = 'd'.repeat(64);
@@ -68,6 +68,9 @@ test('AccessLog: each browser has its own secret; signing one out leaves the oth
   const mac = log.signIn('mac', from, 1000), phone = log.signIn('phone', { ...from, agent: 'Phone' }, 2000);
   log.touch('mac', { ip: '9.9.9.9', route: 'network' }, 999_999);
   assert.deepEqual(log.devices().map((d) => d.device), ['phone', 'mac'], 'newest sign-in first, however recently each was seen');
+  assert.deepEqual(((d) => [d.ip, d.route, d.last])(log.devices().find((d) => d.device === 'mac')!), ['9.9.9.9', 'network', 999_999], 'a visit updates where it came from');
+  log.touch('mac', { ip: '9.9.9.9', route: 'network' }, 999_999 + 30_000);
+  assert.equal(log.devices().find((d) => d.device === 'mac')!.last, 999_999, 'same place within a minute: no write');
   assert.ok(log.valid('mac', mac) && log.valid('phone', phone));
   assert.equal(log.valid('mac', phone), false, 'one browser\'s secret does not open another');
   assert.equal(log.legacyOk('mac'), false, 'with its own secret, the shared token no longer counts for it');
@@ -172,9 +175,18 @@ test('Devices: browsers sign out one by one, their open sockets close, old share
     const proto = (await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual', headers: { cookie: 'aw_dev=__proto__' } })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
     assert.equal((await get('/api/state', proto)).status, 200, 'an id like __proto__ is just a key');
     assert.equal((await get('/api/state', `aw_token=${TOKEN}; aw_dev=constructor`)).status, 200, 'and one with no session is a browser from before');
-    assert.equal((await fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { 'x-aw-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ device: '__proto__' }) })).status, 200);
+    const c = await signIn();
+    const signOut = (headers: Record<string, string>, device: string) => fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ device }) });
+    assert.equal((await signOut({ 'x-aw-token': TOKEN }, '__proto__')).status, 403, 'agents (shared token) cannot sign browsers out');
+    assert.equal((await signOut({ cookie: c }, '__proto__')).status, 200);
     assert.equal((await get('/api/state', proto)).status, 401);
-    assert.equal((await fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { 'x-aw-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ device: 'a b' }) })).status, 400);
+    assert.equal((await signOut({ cookie: c }, 'a b')).status, 400);
+    assert.equal((await signOut({ cookie: c }, 'neverSignedIn1')).status, 404);
+    // the move-over happens on the page only: assets load in parallel and must not each mint a secret
+    assert.equal((await get('/assets/x.js', `aw_token=${TOKEN}; aw_dev=parallelOne1`)).headers.getSetCookie().length, 0);
+    // a malformed cookie is no cookie, on a socket upgrade too (it used to crash the server)
+    await assert.rejects(open(`ws://127.0.0.1:${port}/ws`, { cookie: 'aw_dev=%; aw_token=%', origin: base }), /HTTP 401/);
+    assert.equal((await get('/api/state', c)).status, 200, 'still running');
     // agents and the CLI keep using the shared token header
     assert.equal((await fetch(`${base}/api/state`, { headers: { 'x-aw-token': TOKEN } })).status, 200);
   } finally { await app.close(); }
@@ -190,6 +202,8 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
   const H = { 'x-aw-token': TOKEN, 'content-type': 'application/json' };
   const post = (path: string, b: unknown) => fetch(base + path, { method: 'POST', headers: H, body: JSON.stringify(b) });
   const WH = { 'x-aw-token': TOKEN, origin: base };
+  const browserCookie = (await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual' })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const asBrowser = (path: string, b: unknown) => fetch(base + path, { method: 'POST', headers: { cookie: browserCookie, 'content-type': 'application/json' }, body: JSON.stringify(b) });
   try {
     const list = await (await fetch(`${base}/api/devices`, { headers: H })).json();
     assert.deepEqual(list.phones, [{ serial: 'emulator-5554', state: 'device', transport: 'emulator', name: 'Pixel Test', android: '16', battery: 50, control: false }]);
@@ -212,7 +226,8 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
     assert.doesNotMatch(ran, /\b(install|uninstall|reboot|pm clear)\b/);
 
     // turning control on reopens the view with a control channel; a tap reaches the phone
-    assert.equal((await post('/api/devices/phone-control', { serial: 'emulator-5554', on: true })).status, 200);
+    assert.equal((await post('/api/devices/phone-control', { serial: 'emulator-5554', on: true })).status, 403, 'an agent (shared token) cannot switch on input to a phone');
+    assert.equal((await asBrowser('/api/devices/phone-control', { serial: 'emulator-5554', on: true })).status, 200);
     assert.equal(await view.closed, 4003);
     phone.sockets.length = 0;
     const live = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, WH);
@@ -220,14 +235,46 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
     live.ws.send(JSON.stringify({ t: 'touch', a: 0, x: 540, y: 1200 }));
     live.ws.send(JSON.stringify({ t: 'key', k: 'home' }));
     live.ws.send(JSON.stringify({ t: 'key', k: 'constructor' })); // not a key: ignored
-    await until(() => Buffer.concat(phone.received).length >= 32 + 28, 'touch and key bytes');
+    live.ws.send(JSON.stringify({ t: 'touch', a: 1, x: 1e12, y: -5 })); // out of range: clamped, not a crash
+    await until(() => Buffer.concat(phone.received).length >= 32 + 28 + 32, 'touch, key and clamped touch bytes');
     const got = Buffer.concat(phone.received);
     assert.deepEqual(got.subarray(0, 32), control.touch(0, 540, 1200, 1080, 2400));
-    assert.deepEqual(got.subarray(32), Buffer.concat([control.key(0, 3), control.key(1, 3)]));
+    assert.deepEqual(got.subarray(32, 60), Buffer.concat([control.key(0, 3), control.key(1, 3)]));
+    assert.deepEqual([got.readInt32BE(60 + 10), got.readInt32BE(60 + 14)], [1079, 0]);
     assert.equal(JSON.parse(readFileSync(join(home, 'phones.json'), 'utf8')).control['emulator-5554'], true, 'remembered');
     const pushed = readFileSync(phone.log, 'utf8').match(/push \S+ (\S+)/g)!;
     assert.equal(pushed.length, 2);
     assert.notEqual(pushed[0], pushed[1], 'each run pushes its own file, so one run\'s cleanup cannot delete the next one\'s');
-    live.ws.close();
+    // a second window takes the phone over; the first is told why, and its run is cleaned up
+    const second = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, WH);
+    assert.equal(await live.closed, 4002);
+    await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 2, 'both earlier runs removed their adb forward');
+    second.ws.close();
+    await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 3, 'and the last one too');
   } finally { phone.close(); await app.close(); }
+});
+
+test('control.text cuts a huge paste in linear time', () => {
+  const t0 = performance.now();
+  const b = control.text('ب'.repeat(60_000));
+  assert.ok(performance.now() - t0 < 200, 'well under a second for 64 KB');
+  assert.equal(b.readUInt32BE(1), 300);
+});
+
+test('scrcpyServer: refuses a download whose checksum differs, keeps and reuses one that matches', async () => {
+  const home = tmp();
+  const body = Buffer.from('server-bytes');
+  let hits = 0;
+  const srv = (await import('node:http')).createServer((_q, r) => { hits++; r.end(body); });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/s`;
+  const good = (await import('node:crypto')).createHash('sha256').update(body).digest('hex');
+  try {
+    await assert.rejects(scrcpyServer(home, url, 'f'.repeat(64)), /checksum/);
+    assert.equal(existsSync(join(home, 'bin', `scrcpy-server-v${SCRCPY_VERSION}`)), false, 'nothing kept');
+    const file = await scrcpyServer(home, url, good);
+    assert.equal(readFileSync(file, 'utf8'), 'server-bytes');
+    await scrcpyServer(home, url, good);
+    assert.equal(hits, 2, 'the kept file is reused');
+  } finally { srv.close(); }
 });
