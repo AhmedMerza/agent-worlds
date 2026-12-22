@@ -748,7 +748,8 @@ pre.diff{max-height:320px;overflow:auto}
 .dev-history{margin-top:12px;font-size:13px}
 .dev-history summary{cursor:pointer;color:var(--muted);padding:8px 6px;min-height:44px;display:flex;align-items:center}
 .dev-history .access{list-style:none;margin:0;padding:0 6px;display:flex;flex-direction:column;gap:6px}
-.dev-history .access li{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;border-bottom:1px dashed var(--line);padding-bottom:4px}
+.dev-history .access li{display:flex;flex-direction:column;gap:2px;border-bottom:1px dashed var(--line);padding-bottom:6px}
+.devices .notice{font-size:13px;color:var(--ok);margin:0 6px 8px}
 .dev-history .access li.bad b{color:var(--err)}
 .dev-history .ip{font-family:var(--f-mono);font-size:12px}
 .devices-view{min-width:0;min-height:0;overflow:auto;padding:20px 28px;display:flex;justify-content:center}

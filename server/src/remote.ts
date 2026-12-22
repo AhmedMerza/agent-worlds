@@ -78,7 +78,8 @@ export class Tunnel {
   host(): string | null { return this.url ? new URL(this.url).host : null; }
 }
 
-export type AccessEntry = { at: number; device: string | null; ip: string; route: 'fixed link' | 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string };
+/** A sign-in or failed try; `out` marks a browser signed out from the Devices page (ip and route are of who did it). */
+export type AccessEntry = { at: number; device: string | null; ip: string; route: 'fixed link' | 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string; out?: true };
 
 export type Browser = { device: string; first: number; last: number; ip: string; route: AccessEntry['route']; via: string; agent: string };
 /** A browser's sign-in: only a hash of its secret is kept. */
@@ -168,9 +169,9 @@ export class AccessLog {
     }
     return [...by.values()];
   }
-  /** Every browser signed in now, most recent first. */
+  /** Every browser signed in now, newest sign-in first: an order that doesn't shift while someone picks one to sign out. */
   devices(): Browser[] {
-    return [...Object.values(this.sessions).map(({ hash: _, ...b }) => b), ...this.legacy()].sort((a, b) => b.last - a.last);
+    return [...Object.values(this.sessions).map(({ hash: _, ...b }) => b), ...this.legacy()].sort((a, b) => b.first - a.first);
   }
 }
 

@@ -1025,7 +1025,9 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (url.pathname === '/api/devices/sign-out' && method === 'POST') {
       const b = await readBody(req);
       if (typeof b.device !== 'string' || !/^[\w-]{6,40}$/.test(b.device)) return send(res, 400, { error: 'device required' });
+      const was = access.devices().find((d) => d.device === b.device);
       if (!access.signOut(b.device)) return send(res, 404, { error: 'that device is not signed in' });
+      access.add({ at: Date.now(), device: b.device, via: 'the Devices page', ok: true, out: true, ...client(req), agent: was?.agent ?? '' });
       for (const ws of browserSockets.get(b.device) ?? []) ws.close(4001, 'signed out');
       if (b.device === cookie(req, 'aw_dev')) res.setHeader('set-cookie', ['aw_token=; Max-Age=0; Path=/', 'aw_dev=; Max-Age=0; Path=/']);
       return send(res, 200, { ok: true });

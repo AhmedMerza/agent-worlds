@@ -14,6 +14,10 @@ const selected = ref<string | null>(null)
 /** The browser whose sign-out is being confirmed, and one being signed out. */
 const confirming = ref<string | null>(null)
 const busy = ref<string | null>(null)
+/** Said after a sign-out, so it is clear it worked. */
+const notice = ref('')
+/** This browser first, then the rest in the server's fixed order (newest sign-in first). */
+const browsers = computed(() => { const all = info.value?.browsers ?? []; const me = all.filter((b) => b.device === info.value?.you); return [...me, ...all.filter((b) => b.device !== info.value?.you)] })
 
 const phone = computed(() => info.value?.phones.find((p) => p.serial === selected.value && p.state === 'device') ?? null)
 const ready = computed(() => info.value?.phones.filter((p) => p.state === 'device') ?? [])
@@ -29,13 +33,15 @@ async function load() {
 }
 let timer: ReturnType<typeof setInterval>
 const root = ref<HTMLElement | null>(null)
+const closeBtn = ref<HTMLButtonElement | null>(null)
 const opener = document.activeElement
 let motion: ReturnType<typeof openOverlay> = null
 onMounted(() => {
   motion = openOverlay(root.value!, root.value!, opener?.tagName === 'BUTTON' ? opener : null, matchMedia('(max-width: 899px)').matches)
+  closeBtn.value?.focus({ preventScroll: true }) // a modal page: keyboard and screen-reader focus start inside it
   void load(); timer = setInterval(() => { if (!document.hidden) void load() }, 3000)
 })
-onUnmounted(() => { clearInterval(timer); motion?.revert() })
+onUnmounted(() => { clearInterval(timer); motion?.revert(); (opener as HTMLElement | null)?.focus?.({ preventScroll: true }) })
 // A count that changes after the page opened (a phone plugged in, a browser signed out) lands with a pop.
 const phonesCount = ref<HTMLElement | null>(null), browsersCount = ref<HTMLElement | null>(null)
 watch(() => info.value?.phones.length, (n, was) => { if (was !== undefined && n !== was) void nextTick(() => pop(phonesCount.value)) })
@@ -55,6 +61,7 @@ async function signOut(b: Browser) {
   busy.value = null; confirming.value = null
   if (!r.ok) { error.value = r.error; return }
   if (b.device === info.value?.you) { location.href = '/'; return }
+  notice.value = `${deviceText(b.agent)} is signed out. To get back in it needs the password, or a new QR code or link from this computer.`
   await load()
 }
 </script>
@@ -65,7 +72,7 @@ async function signOut(b: Browser) {
       <button v-if="phone" class="btn back-to-list" @click="selected = null">← All devices</button>
       <h2 id="devices-title">Devices</h2>
       <p class="soon">Everything connected to Agent Worlds, behind the same sign-in.</p>
-      <button class="btn close" @click="emit('close')">Close</button>
+      <button ref="closeBtn" class="btn close" @click="emit('close')">Close</button>
     </header>
     <p v-if="error" class="err devices-err" role="alert">{{ error }} <button class="linkbtn" @click="load">Try again</button></p>
 
@@ -97,9 +104,10 @@ async function signOut(b: Browser) {
 
         <section aria-labelledby="browsers-h" data-enter>
           <h3 id="browsers-h" class="sec">Signed-in browsers <span v-if="info?.browsers.length" ref="browsersCount" class="dev-count">{{ info.browsers.length }}</span></h3>
+          <p v-if="notice" class="notice" role="status">{{ notice }}</p>
           <p v-if="info && !info.browsers.length" class="hint">No browser has signed in with its own sign-in yet. This one gets one the next time the page loads.</p>
           <TransitionGroup tag="ul" class="dev-rows" :css="false" @enter="enterRow" @leave="leaveRow">
-            <li v-for="(b, i) in info?.browsers ?? []" :key="b.device" class="dev-row" :data-index="i">
+            <li v-for="(b, i) in browsers" :key="b.device" class="dev-row" :data-index="i">
               <svg class="dev-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <rect v-if="kind(b) === 'phone'" x="7" y="2.5" width="10" height="19" rx="2" />
                 <rect v-else-if="kind(b) === 'tablet'" x="4.5" y="3" width="15" height="18" rx="2" />
@@ -115,15 +123,15 @@ async function signOut(b: Browser) {
                   <button class="btn" @click="confirming = null">Cancel</button>
                 </span>
               </span>
-              <button v-if="confirming !== b.device" class="btn subtle" @click="confirming = b.device">Sign out</button>
+              <button v-if="confirming !== b.device" class="btn subtle" :aria-label="`Sign out ${deviceText(b.agent)}`" @click="confirming = b.device">Sign out</button>
             </li>
           </TransitionGroup>
           <details v-if="info?.entries.length" class="dev-history">
             <summary>Every sign-in and failed try ({{ info.entries.length }})</summary>
             <ul class="access">
               <li v-for="(e, i) in info.entries" :key="i" :class="{ bad: !e.ok }">
-                <b>{{ e.ok ? 'Signed in' : 'Failed' }}</b> by {{ VIA[e.via] ?? e.via }} · <bdi class="ip">{{ e.ip }}</bdi> · {{ ROUTE[e.route] ?? e.route }} · {{ ageText(e.at, now) }}
-                <span class="soon" :title="e.agent">{{ deviceText(e.agent) }}</span>
+                <span><b>{{ e.out ? 'Signed out' : e.ok ? 'Signed in' : 'Failed' }}</b> {{ deviceText(e.agent) }} · {{ ageText(e.at, now) }}</span>
+                <span class="soon">{{ e.out ? 'from the Devices page, by a browser at' : `by ${VIA[e.via] ?? e.via} from` }} <bdi class="ip">{{ e.ip }}</bdi> ({{ ROUTE[e.route] ?? e.route }})</span>
               </li>
             </ul>
           </details>

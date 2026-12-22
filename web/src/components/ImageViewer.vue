@@ -38,8 +38,10 @@ function move(e: PointerEvent) {
 }
 function up() { setTimeout(() => { drag = null }) }
 const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); emit('close') } }
-onMounted(() => window.addEventListener('keydown', key, true))
-onUnmounted(() => window.removeEventListener('keydown', key, true))
+const closeBtn = ref<HTMLButtonElement | null>(null)
+const back = document.activeElement as HTMLElement | null
+onMounted(() => { window.addEventListener('keydown', key, true); closeBtn.value?.focus() })
+onUnmounted(() => { window.removeEventListener('keydown', key, true); back?.focus?.() })
 </script>
 
 <template>
@@ -48,7 +50,7 @@ onUnmounted(() => window.removeEventListener('keydown', key, true))
       <span class="viewer-hint">{{ zoomed ? 'Drag to move around · click to fit' : 'Click where you want to zoom in' }}</span>
       <a class="btn" :href="src" target="_blank" rel="noopener">Open original</a>
       <a class="btn" :href="src" :download="name ?? 'screenshot.png'">Download</a>
-      <button class="btn" @click="emit('close')">Close</button>
+      <button ref="closeBtn" class="btn" @click="emit('close')">Close</button>
     </div>
     <div ref="box" :class="['viewer-box', { zoomed }]" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up">
       <img ref="img" :src="src" :alt="alt" draggable="false" @click="toggle">

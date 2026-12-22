@@ -137,7 +137,7 @@ export type Phone = { serial: string; state: string; transport: 'usb' | 'wifi' |
 /** GET /api/devices: signed-in browsers (`you` = this one), every sign-in or failed try newest first, and phones. */
 export type DevicesInfo = {
   browsers: Browser[]
-  entries: { at: number; device: string | null; ip: string; route: Route; via: string; ok: boolean; agent: string }[]
+  entries: { at: number; device: string | null; ip: string; route: Route; via: string; ok: boolean; agent: string; out?: true }[]
   you: string | null
   adb: boolean
   phones: Phone[]

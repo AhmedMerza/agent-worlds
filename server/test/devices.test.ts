@@ -65,7 +65,9 @@ test('parseDevices and parseInfo: USB, Wi-Fi, emulator, unauthorized; the phone\
 test('AccessLog: each browser has its own secret; signing one out leaves the others', () => {
   const log = new AccessLog(join(tmp(), 'access.json'));
   const from = { ip: '1.2.3.4', route: 'fixed link' as const, via: 'password', agent: 'Mac' };
-  const mac = log.signIn('mac', from), phone = log.signIn('phone', { ...from, agent: 'Phone' });
+  const mac = log.signIn('mac', from, 1000), phone = log.signIn('phone', { ...from, agent: 'Phone' }, 2000);
+  log.touch('mac', { ip: '9.9.9.9', route: 'network' }, 999_999);
+  assert.deepEqual(log.devices().map((d) => d.device), ['phone', 'mac'], 'newest sign-in first, however recently each was seen');
   assert.ok(log.valid('mac', mac) && log.valid('phone', phone));
   assert.equal(log.valid('mac', phone), false, 'one browser\'s secret does not open another');
   assert.equal(log.legacyOk('mac'), false, 'with its own secret, the shared token no longer counts for it');
@@ -152,6 +154,8 @@ test('Devices: browsers sign out one by one, their open sockets close, old share
     const out = await fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { cookie: a, 'content-type': 'application/json' }, body: JSON.stringify({ device: bDev }) });
     assert.equal(out.status, 200);
     assert.equal(await sock.closed, 4001, 'its live socket is closed at once');
+    const after = await (await get('/api/devices', a)).json();
+    assert.deepEqual([after.entries[0].out, after.entries[0].device], [true, bDev], 'the sign-out is in the history');
     assert.equal((await get('/api/state', b)).status, 401, 'signed out');
     assert.equal((await get('/api/state', a)).status, 200, 'the other browser stays in');
 
