@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from './child.ts';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -78,49 +78,112 @@ export class Tunnel {
   host(): string | null { return this.url ? new URL(this.url).host : null; }
 }
 
-export type AccessEntry = { at: number; device: string | null; ip: string; route: 'fixed link' | 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string };
+/** A sign-in or failed try; `out` marks a browser signed out from the Devices page (ip and route are of who did it). */
+export type AccessEntry = { at: number; device: string | null; ip: string; route: 'fixed link' | 'public link' | 'network' | 'this computer'; via: string; ok: boolean; agent: string; out?: true };
 
-/** Who signed in (or tried), from where and how; plus each device's last visit. Kept in <home>/access.json, newest 500. */
+/** legacy: signed in before browsers had their own secret, so it still holds the shared token (see signOut). */
+export type Browser = { device: string; first: number; last: number; ip: string; route: AccessEntry['route']; via: string; agent: string; legacy?: true };
+/** A browser's sign-in: only a hash of its secret is kept. */
+type BrowserSession = Browser & { hash: string };
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+/** A sign-in cookie's lifetime (Max-Age), plus a day. */
+const YEAR = 366 * 86_400_000;
+
+/**
+ * Who signed in (or tried), from where and how, kept in <home>/access.json (newest 500 tries), and each signed-in
+ * browser's own secret, so one browser can be signed out without the others.
+ */
 export class AccessLog {
   private file: string;
   entries: AccessEntry[] = [];
-  seen: Record<string, number> = {};
+  /** Last visit of browsers that signed in before each had its own secret (they still hold the shared token). */
+  // Keyed by a browser's id from its cookie: objects with no prototype, so no id (`__proto__`) can reach anything else.
+  seen: Record<string, number> = Object.create(null);
+  sessions: Record<string, BrowserSession> = Object.create(null);
+  /** Browsers signed out from the Devices page: their old shared-token cookie no longer lets them in. */
+  out: Record<string, number> = Object.create(null);
   private dirty: NodeJS.Timeout | null = null;
   constructor(file: string) {
     this.file = file;
-    try { const d = JSON.parse(readFileSync(file, 'utf8')); this.entries = d.entries ?? []; this.seen = d.seen ?? {}; } catch { /* first run */ }
+    try {
+      const d = JSON.parse(readFileSync(file, 'utf8'));
+      const bare = <T>(o: unknown) => Object.assign(Object.create(null), o) as Record<string, T>;
+      this.entries = d.entries ?? []; this.seen = bare(d.seen); this.sessions = bare(d.sessions); this.out = bare(d.out);
+    } catch { /* first run */ }
   }
   add(e: AccessEntry): void {
     this.entries = [e, ...this.entries].slice(0, 500);
-    if (e.ok && e.device) this.seen[e.device] = e.at;
     this.save(true);
   }
-  /** A signed-in device made a request; saved at most once a minute. */
-  touch(device: string, at = Date.now()): void {
-    if (at - (this.seen[device] ?? 0) < 60_000) return;
-    this.seen[device] = at;
+  /** Sign a browser in under its own secret, for its cookie; a new sign-in replaces its old secret. */
+  signIn(device: string, from: Omit<Browser, 'device' | 'first' | 'last'>, at = Date.now()): string {
+    const secret = randomBytes(24).toString('base64url');
+    this.sessions[device] = { device, first: this.sessions[device]?.first ?? this.firstSeen(device) ?? at, last: at, ...from, hash: sha(secret) };
+    for (const [d, s] of Object.entries(this.sessions)) if (at - s.last > YEAR) delete this.sessions[d];
+    delete this.out[device];
+    delete this.seen[device];
+    this.save(true);
+    return secret;
+  }
+  /** The browser's own secret is the one it signed in with. */
+  valid(device: string | null, secret: string | null, at = Date.now()): boolean {
+    const s = device ? this.sessions[device] : undefined;
+    // Unused for longer than its cookie lives (a year): no longer valid, even if the cookie was copied.
+    return !!s && !!secret && at - s.last < YEAR && timingSafeEqual(Buffer.from(s.hash), Buffer.from(sha(secret)));
+  }
+  /** A browser holding the shared token from before: allowed unless it was signed out (or since got its own secret). */
+  legacyOk(device: string | null): boolean { return !device || (!this.sessions[device] && !this.out[device]); }
+  /** A signed-in browser made a request: its last visit and current address, saved at most once a minute. */
+  touch(device: string, from?: { ip: string; route: AccessEntry['route'] }, at = Date.now()): void {
+    const s = this.sessions[device];
+    if (at - (s?.last ?? this.seen[device] ?? 0) < 60_000 && (!s || !from || (s.ip === from.ip && s.route === from.route))) return;
+    if (s) Object.assign(s, { last: at }, from); else this.seen[device] = at;
     this.save(false);
+  }
+  /** Its cookie stops working at once; returns whether it was signed in. */
+  signOut(device: string, at = Date.now()): boolean {
+    const was = !!this.sessions[device] || (this.legacyOk(device) && this.legacy().some((b) => b.device === device));
+    if (!was) return false;
+    delete this.sessions[device]; delete this.seen[device];
+    this.out[device] = at;
+    // A cookie lives a year at most: older sign-outs no longer need remembering.
+    for (const [d, t] of Object.entries(this.out)) if (at - t > YEAR) delete this.out[d];
+    this.save(true);
+    return true;
+  }
+  /** Writes a pending save now (at shutdown). */
+  flush(): void { if (this.dirty) { clearTimeout(this.dirty); this.dirty = null; this.save(true); } }
+  private firstSeen(device: string): number | undefined {
+    let first: number | undefined;
+    for (const e of this.entries) if (e.ok && e.device === device) first = e.at;
+    return first;
   }
   private save(now: boolean): void {
     const write = () => {
       this.dirty = null;
       try {
         mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-        writeFileSync(this.file, JSON.stringify({ entries: this.entries, seen: this.seen }) + '\n', { mode: 0o600 });
+        // Written aside, then renamed: a crash mid-write must not lose every browser's sign-in.
+        writeFileSync(`${this.file}.tmp`, JSON.stringify({ entries: this.entries, seen: this.seen, sessions: this.sessions, out: this.out }) + '\n', { mode: 0o600 });
+        renameSync(`${this.file}.tmp`, this.file);
       } catch (e) { console.error('[agent-worlds] cannot save access log', (e as Error).message); }
     };
     if (now) { if (this.dirty) clearTimeout(this.dirty); write(); }
     else this.dirty ??= setTimeout(write, 5_000).unref();
   }
-  /** One row per device that signed in: first and last time, last address and how it got in. */
-  devices(): { device: string; first: number; last: number; ip: string; route: string; via: string; agent: string }[] {
-    const by = new Map<string, { device: string; first: number; last: number; ip: string; route: string; via: string; agent: string }>();
+  /** Browsers from before per-browser secrets, rebuilt from the sign-in log. */
+  private legacy(): Browser[] {
+    const by = new Map<string, Browser>();
     for (const e of [...this.entries].reverse()) {
-      if (!e.ok || !e.device) continue;
+      if (!e.ok || !e.device || this.sessions[e.device] || this.out[e.device]) continue;
       const d = by.get(e.device);
-      by.set(e.device, { device: e.device, first: d?.first ?? e.at, last: Math.max(this.seen[e.device] ?? 0, e.at), ip: e.ip, route: e.route, via: e.via, agent: e.agent });
+      by.set(e.device, { device: e.device, first: d?.first ?? e.at, last: Math.max(this.seen[e.device] ?? 0, e.at), ip: e.ip, route: e.route, via: e.via, agent: e.agent, legacy: true });
     }
-    return [...by.values()].sort((a, b) => b.last - a.last);
+    return [...by.values()];
+  }
+  /** Every browser signed in now, newest sign-in first: an order that doesn't shift while someone picks one to sign out. */
+  devices(): Browser[] {
+    return [...Object.values(this.sessions).map(({ hash: _, ...b }) => b), ...this.legacy()].sort((a, b) => b.first - a.first);
   }
 }
 

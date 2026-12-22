@@ -72,20 +72,20 @@ test('public link: needs a password, logs who came in from where, lockout, off a
     assert.equal((await raw(port, 'POST', '/login', form, 'password=nope')).status, 401);
     const good = await raw(port, 'POST', '/login', form, 'password=a+long+enough+secret');
     assert.equal(good.status, 302);
-    assert.ok(good.headers['set-cookie'].some((c: string) => /^aw_token=r+;.*Secure/.test(c)));
+    assert.ok(good.headers['set-cookie'].some((c: string) => /^aw_token=[\w-]{32};.*Secure/.test(c)));
     assert.ok(good.headers['set-cookie'].some((c: string) => /^aw_dev=[\w-]+;/.test(c)));
 
-    const log = JSON.parse((await api('GET', '/api/access')).body);
+    const log = JSON.parse((await api('GET', '/api/devices')).body);
     assert.deepEqual(log.entries.map((e: any) => [e.via, e.ok, e.ip, e.route, e.agent]), [
       ['password', true, '203.0.113.7', 'public link', 'PhoneBrowser/1'],
       ['password', false, '203.0.113.7', 'public link', 'PhoneBrowser/1'],
     ]);
-    assert.equal(log.devices.length, 1);
-    assert.equal(log.devices[0].ip, '203.0.113.7');
+    assert.equal(log.browsers.length, 1);
+    assert.equal(log.browsers[0].ip, '203.0.113.7');
 
     // a forged CF-Connecting-IP without the tunnel host is not believed
     await raw(port, 'GET', '/?token=wrong', { host: `127.0.0.1:${port}`, 'cf-connecting-ip': '198.51.100.1' });
-    assert.equal(JSON.parse((await api('GET', '/api/access')).body).entries[0].ip, '127.0.0.1');
+    assert.equal(JSON.parse((await api('GET', '/api/devices')).body).entries[0].ip, '127.0.0.1');
 
     // lockout after 5 wrong passwords in a row
     for (let i = 0; i < 5; i++) await raw(port, 'POST', '/login', form, 'password=nope'); // a success reset the count
@@ -151,15 +151,15 @@ test('fixed link (Tailscale Funnel): password first, enable page, login from any
     assert.equal((await raw(port, 'GET', '/', via)).headers.location, '/login');
     const good = await raw(port, 'POST', '/login', { ...via, 'content-type': 'application/x-www-form-urlencoded', origin: `https://${FH}` }, 'password=a+long+enough+secret');
     assert.equal(good.status, 302);
-    assert.ok(good.headers['set-cookie'].some((c: string) => /^aw_token=r+;.*Secure/.test(c)));
-    const e = JSON.parse((await api('GET', '/api/access')).body).entries[0];
+    assert.ok(good.headers['set-cookie'].some((c: string) => /^aw_token=[\w-]{32};.*Secure/.test(c)));
+    const e = JSON.parse((await api('GET', '/api/devices')).body).entries[0];
     assert.deepEqual([e.via, e.ok, e.ip, e.route], ['password', true, '198.51.100.9', 'fixed link']);
     // a phone can be paired onto it too
     assert.match(JSON.parse((await api('POST', '/api/phone/pair', { address: 'funnel' })).body).url, /^https:\/\/box\.tail1\.ts\.net\/pair\/\S+$/);
 
     // a caller's address from X-Forwarded-For is believed only under the funnel host
     await raw(port, 'GET', '/?token=wrong', { host: `127.0.0.1:${port}`, 'x-forwarded-for': '198.51.100.66' });
-    assert.deepEqual(((e) => [e.ip, e.route])(JSON.parse((await api('GET', '/api/access')).body).entries[0]), ['127.0.0.1', 'this computer']);
+    assert.deepEqual(((e) => [e.ip, e.route])(JSON.parse((await api('GET', '/api/devices')).body).entries[0]), ['127.0.0.1', 'this computer']);
 
     // another service sharing :443 is neither replaced nor turned off with ours
     writeFileSync(join(home, 'other'), '');

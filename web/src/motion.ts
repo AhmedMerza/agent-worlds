@@ -13,22 +13,29 @@ export const staggerOf = (n: number): number => Math.min(80, Math.max(35, 500 / 
  * slides up instead), then its regions and their rows come in, in reading order.
  * Returns the context to revert on unmount. Nothing is hidden by CSS: if this never runs, all is visible.
  */
-export function openOverlay(root: HTMLElement, panel: HTMLElement, trigger: Element | null, sheet: boolean): gsap.Context | null {
+export function openOverlay(root: HTMLElement, panel: HTMLElement, trigger: Element | null, sheet: boolean, opaque = false): gsap.Context | null {
   if (reduced()) return null
   return gsap.context(() => {
     const tl = gsap.timeline({ defaults: { overwrite: 'auto' } })
-    tl.from(root, { opacity: 0, duration: 0.2, ease: 'none', clearProps: 'opacity' }, 0)
-    if (sheet) tl.from(panel, { y: 40, opacity: 0, duration: DUR.surface, ease: EASE.surface, clearProps: 'transform,opacity' }, 0)
+    // A whole page (opaque) must not fade: the page under it would show through for a moment.
+    if (opaque) tl.from(panel, { y: 24, duration: DUR.surface, ease: EASE.surface, clearProps: 'transform' }, 0)
     else {
-      const p = panel.getBoundingClientRect(), t = trigger?.getBoundingClientRect()
-      const origin = t ? `${t.left + t.width / 2 - p.left}px ${t.top + t.height / 2 - p.top}px` : '50% 0%'
-      tl.from(panel, { scale: 0.92, y: 8, opacity: 0, transformOrigin: origin, duration: DUR.pop, ease: EASE.pop, clearProps: 'transform,opacity,transformOrigin' }, 0)
+      tl.from(root, { opacity: 0, duration: 0.2, ease: 'none', clearProps: 'opacity' }, 0)
+      popPanel(tl, panel, trigger, sheet)
     }
     const regions = panel.querySelectorAll<HTMLElement>('[data-enter]')
     tl.from(regions, { y: 12, opacity: 0, duration: DUR.content, ease: EASE.content, stagger: 0.1, clearProps: 'transform,opacity' }, 0.08)
     const rows = panel.querySelectorAll<HTMLElement>('[data-enter-row]')
     if (rows.length) tl.from(rows, { y: 10, opacity: 0, duration: DUR.content, ease: EASE.content, stagger: staggerOf(rows.length), clearProps: 'transform,opacity' }, 0.22)
   }, root)
+}
+
+/** A dialog's panel: a sheet slides up on a phone, otherwise it pops from the control that opened it. */
+function popPanel(tl: gsap.core.Timeline, panel: HTMLElement, trigger: Element | null, sheet: boolean) {
+  if (sheet) return tl.from(panel, { y: 40, opacity: 0, duration: DUR.surface, ease: EASE.surface, clearProps: 'transform,opacity' }, 0)
+  const p = panel.getBoundingClientRect(), t = trigger?.getBoundingClientRect()
+  const origin = t ? `${t.left + t.width / 2 - p.left}px ${t.top + t.height / 2 - p.top}px` : '50% 0%'
+  tl.from(panel, { scale: 0.92, y: 8, opacity: 0, transformOrigin: origin, duration: DUR.pop, ease: EASE.pop, clearProps: 'transform,opacity,transformOrigin' }, 0)
 }
 
 /** Closing: everything together, fast. */

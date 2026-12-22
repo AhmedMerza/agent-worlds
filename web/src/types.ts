@@ -129,9 +129,16 @@ export type PhoneInfo = { port: number; addresses: { address: string; kind: 'tai
   funnel: { installed: boolean; name: string | null; url: string | null; enableUrl: string | null } }
 /** GET /api/sessions/:id/history: the conversation from the transcript, oldest first. */
 export type Turn = { who: 'you' | 'claude' | 'step'; text: string }
-/** GET /api/access: devices that signed in and every sign-in or failed try, newest first. `you` is this browser's device id. */
-export type AccessInfo = {
-  devices: { device: string; first: number; last: number; ip: string; route: string; via: string; agent: string }[]
-  entries: { at: number; device: string | null; ip: string; route: string; via: string; ok: boolean; agent: string }[]
+export type Route = 'this computer' | 'network' | 'fixed link' | 'public link'
+/** A browser signed in now: where it last came from and how it signed in. */
+export type Browser = { device: string; first: number; last: number; ip: string; route: Route; via: string; agent: string; legacy?: true }
+/** An Android phone adb sees. state 'device' = ready; control = tap and type allowed from the browser. */
+export type Phone = { serial: string; state: string; transport: 'usb' | 'wifi' | 'emulator'; name: string; android: string | null; battery: number | null; control: boolean }
+/** GET /api/devices: signed-in browsers (`you` = this one), every sign-in or failed try newest first, and phones. */
+export type DevicesInfo = {
+  browsers: Browser[]
+  entries: { at: number; device: string | null; ip: string; route: Route; via: string; ok: boolean; agent: string; out?: true }[]
   you: string | null
+  adb: boolean
+  phones: Phone[]
 }

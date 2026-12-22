@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { encode } from 'uqr'
-import type { AccessInfo, PhoneInfo } from '../types'
-import { accessLog, allowPhones, clearPassword, installCloudflared, pairPhone, phoneInfo, setFunnel, setPassword, setTunnel, state } from '../store'
-import { ageText, deviceText } from '../logic'
+import type { DevicesInfo, PhoneInfo } from '../types'
+import { devicesInfo, allowPhones, clearPassword, installCloudflared, pairPhone, phoneInfo, setFunnel, setPassword, setTunnel } from '../store'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; devices: [] }>()
 const info = ref<PhoneInfo | null>(null)
-const access = ref<AccessInfo | null>(null)
+const access = ref<DevicesInfo | null>(null)
 const error = ref('')
 const busy = ref(false)
 const pw = ref('')
@@ -40,7 +39,7 @@ function copy(text: string) { navigator.clipboard?.writeText(text).catch(() => {
 const CLOUDFLARED = 'mkdir -p ~/.local/bin && curl -fL -o ~/.local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x ~/.local/bin/cloudflared'
 
 async function load() {
-  const [r, a] = await Promise.all([phoneInfo(), accessLog()])
+  const [r, a] = await Promise.all([phoneInfo(), devicesInfo()])
   if (r.ok) { info.value = r.data; error.value = '' } else error.value = r.error
   if (a.ok) access.value = a.data
 }
@@ -266,24 +265,9 @@ onMounted(load)
         </details>
 
         <section v-if="access" class="route">
-          <h3>Who signed in</h3>
-          <p v-if="!access.devices.length" class="why">No device has signed in yet.</p>
-          <p v-else class="why">{{ access.devices.length }} {{ access.devices.length === 1 ? 'device' : 'devices' }} so far.</p>
-          <ul class="access">
-            <li v-for="d in access.devices" :key="d.device">
-              <b>{{ deviceText(d.agent) }}</b><span v-if="d.device === access.you" class="badge mgd">this device</span>
-              <span class="soon">{{ d.ip }} · {{ d.route }} · by {{ d.via }} · first {{ ageText(d.first, state.now) }} · last {{ ageText(d.last, state.now) }}</span>
-            </li>
-          </ul>
-          <details v-if="access.entries.length">
-            <summary>Every sign-in and failed try ({{ access.entries.length }})</summary>
-            <ul class="access">
-              <li v-for="(e, i) in access.entries" :key="i" :class="{ bad: !e.ok }">
-                <b>{{ e.ok ? 'Signed in' : 'Failed' }}</b> by {{ e.via }} · {{ e.ip }} · {{ e.route }} · {{ ageText(e.at, state.now) }}
-                <span class="soon" :title="e.agent">{{ deviceText(e.agent) }}</span>
-              </li>
-            </ul>
-          </details>
+          <h3>Who is signed in</h3>
+          <p class="why">{{ access.browsers.length ? `${access.browsers.length} ${access.browsers.length === 1 ? 'browser' : 'browsers'} signed in.` : 'No browser has signed in yet.' }} See each one, sign one out, or view a phone's screen on the Devices page.</p>
+          <button class="btn" @click="emit('devices')">Open Devices</button>
         </section>
       </template>
       <div class="actions" style="margin-top:12px"><button class="btn" @click="emit('close')">Close</button></div>
