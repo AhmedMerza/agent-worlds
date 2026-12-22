@@ -45,4 +45,7 @@ describe('keyMessage', () => {
     expect(k('v', { ctrlKey: true })).toBeNull()
     expect(k('Shift')).toBeNull()
   })
+  it('types AltGr characters (Ctrl+Alt on Windows and Linux)', () => {
+    expect(k('@', { ctrlKey: true, altKey: true })).toEqual({ t: 'text', s: '@' })
+  })
 })

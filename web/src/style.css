@@ -780,7 +780,11 @@ pre.diff{max-height:320px;overflow:auto}
 .pscreen-control{padding:12px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
 .switch{display:flex;gap:12px;align-items:flex-start;cursor:pointer;font-size:14px}
 .switch input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--work);flex:none}
-.pscreen-btns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pscreen-btns{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.pscreen-btns .btn{grid-column:span 2}
+.pscreen-btns .btn:nth-child(n+4){grid-column:span 3}
+.pscreen-tools{display:flex;gap:8px}
+.pscreen-tools .btn{flex:1}
 
 /* Image viewer: fitted, click to zoom at a point, drag to pan. */
 .viewer{position:fixed;inset:0;z-index:46;background:#050608;display:flex;flex-direction:column}

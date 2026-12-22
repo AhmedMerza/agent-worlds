@@ -645,6 +645,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     return null;
   };
   const authed = (req: IncomingMessage) => !!browser(req) || same(req.headers['x-aw-token'] as string, token);
+  /** Tells the page why (the code), and cuts the socket after 1 s if it never answers: until then a socket still delivers messages. */
+  const shut = (ws: WebSocket, code: number, why: string) => { ws.close(code, why); setTimeout(() => ws.terminate(), 1000).unref(); };
   /** Open sockets per browser, closed when it is signed out. */
   const browserSockets = new Map<string, Set<WebSocket>>();
   const ownSocket = (req: IncomingMessage, ws: WebSocket) => {
@@ -1016,14 +1018,15 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (typeof b.serial !== 'string' || typeof b.on !== 'boolean') return send(res, 400, { error: 'serial and on required' });
       if (!(await phones.ready(b.serial))) return send(res, 404, { error: 'that phone is not connected' });
       phones.setControl(b.serial, b.on);
-      watching.get(b.serial)?.close(4003, 'control changed'); // the page reopens it with control on or off
+      const w = watching.get(b.serial);
+      if (w) shut(w, 4003, 'control changed'); // the page reopens it with control on or off
       return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/devices/screenshot' && method === 'GET') {
       const serial = url.searchParams.get('serial') ?? '';
       if (!(await phones.ready(serial))) return send(res, 404, { error: 'that phone is not connected' });
       try {
-        const png = await phones.screenshot(serial);
+        const png = await phones.screenshot(serial); // one capture per phone at a time; repeats share it
         res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'content-length': png.length });
         return res.end(png);
       } catch (e) { return send(res, 502, { error: (e as Error).message }); }
@@ -1035,7 +1038,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const was = access.devices().find((d) => d.device === b.device);
       if (!access.signOut(b.device)) return send(res, 404, { error: 'that device is not signed in' });
       access.add({ at: Date.now(), device: b.device, via: 'the Devices page', ok: true, out: true, ...client(req), agent: was?.agent ?? '' });
-      for (const ws of browserSockets.get(b.device) ?? []) ws.close(4001, 'signed out');
+      for (const ws of browserSockets.get(b.device) ?? []) shut(ws, 4001, 'signed out');
       if (b.device === cookie(req, 'aw_dev')) res.setHeader('set-cookie', ['aw_token=; Max-Age=0; Path=/', 'aw_dev=; Max-Age=0; Path=/']);
       return send(res, 200, { ok: true });
     }
@@ -1400,8 +1403,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const serial = url.searchParams.get('serial') ?? '';
       const adb = phones.adb();
       if (!adb || !(await phones.ready(serial))) return reject(404, 'Not Found');
+      if (!authed(req)) return reject(401, 'Unauthorized'); // signed out while adb was asked
       const remote = !['this computer', 'network'].includes(client(req).route);
-      return screens.handleUpgrade(req, socket, head, (ws) => { track(ws); ownSocket(req, ws); void attachScreen(ws, adb, serial, remote); });
+      // Input only from a person in a signed-in browser; agents (shared token) may watch.
+      const person = !!browser(req);
+      return screens.handleUpgrade(req, socket, head, (ws) => { track(ws); ownSocket(req, ws); void attachScreen(ws, adb, serial, remote, person); });
     }
     reject(404, 'Not Found');
   };
@@ -1410,10 +1416,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
    * queued when the link falls behind, so the view stays within about half a second. Input goes through only when
    * control is on for this phone; with it off the phone's server is started without a control channel at all.
    */
-  async function attachScreen(ws: WebSocket, adb: string, serial: string, remote: boolean) {
-    watching.get(serial)?.close(4002, 'opened in another window');
+  async function attachScreen(ws: WebSocket, adb: string, serial: string, remote: boolean, person: boolean) {
+    const before = watching.get(serial);
+    if (before) shut(before, 4002, 'opened in another window');
     watching.set(serial, ws);
-    const ctl = phones.canControl(serial);
+    const ctl = person && phones.canControl(serial);
     let screen: Screen | null = null;
     let size = { width: 0, height: 0 };
     let behind = false;
@@ -1421,7 +1428,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     ws.on('close', () => { if (watching.get(serial) === ws) watching.delete(serial); screen?.stop(); });
     ws.on('message', (raw, binary) => { try { onInput(raw, binary); } catch (e) { console.error('[agent-worlds] screen input', (e as Error).message); } });
     const onInput = (raw: import('ws').RawData, binary: boolean) => {
-      if (!ctl || binary || !screen) return;
+      if (!ctl || binary || !screen || ws.readyState !== ws.OPEN) return;
       let m: { t?: unknown; a?: unknown; x?: unknown; y?: unknown; k?: unknown; s?: unknown };
       try { m = JSON.parse(String(raw)); } catch { return; }
       const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
@@ -1977,6 +1984,7 @@ async function attachPty(ws: WebSocket, session: string, spawn: (session: string
   ws.on('message', (raw) => {
     let msg: { t?: string; d?: unknown; cols?: unknown; rows?: unknown };
     try { msg = JSON.parse(raw.toString()); } catch { return; }
+    if (ws.readyState !== ws.OPEN) return; // closing (signed out): no more keystrokes
     if (msg.t === 'in' && typeof msg.d === 'string') { if (term) term.write(msg.d); else early.push(msg.d); }
     else if (msg.t === 'resize') { size = [dim(msg.cols, 80), dim(msg.rows, 24)]; term?.resize(...size); }
   });

@@ -440,7 +440,8 @@ export function connect(): void {
     if (m.type === 'session-removed' && state.pending) setTimeout(() => keepSelection(state), state.pending.until - Date.now() + 50)
     if (a) alertNeedsYou(a, groups.value.findIndex((g) => g.world === worldOf(a)), worldOf(a)?.name ?? '')
   }
-  ws.onclose = () => {
+  ws.onclose = (e) => {
+    if (e.code === 4001) { location.reload(); return } // this browser was signed out: the reload goes to the sign-in page
     state.connected = false
     clearTimeout(timer)
     timer = setTimeout(connect, backoffMs(retry++))

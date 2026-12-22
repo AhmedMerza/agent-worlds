@@ -30,7 +30,8 @@ export type ControlMsg = { t: 'touch'; a: 0 | 1 | 2; x: number; y: number } | { 
 const KEYS: Record<string, string> = { Enter: 'enter', Backspace: 'del', Delete: 'forwardDel', Tab: 'tab', Escape: 'back', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
 /** A key typed while the screen has focus: characters become text, editing and arrow keys become Android keys. */
 export function keyMessage(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }): ControlMsg | null {
-  if (e.ctrlKey || e.metaKey) return null // leave browser shortcuts (copy, paste, reload) alone
+  // Leave browser shortcuts (copy, paste, reload) alone; Ctrl+Alt is AltGr on Windows and Linux, which types @ € { [.
+  if ((e.ctrlKey && !e.altKey) || e.metaKey) return null
   if (e.key === 'Escape') return { t: 'back' }
   if (KEYS[e.key]) return { t: 'key', k: KEYS[e.key] }
   if ([...e.key].length === 1) return { t: 'text', s: e.key }

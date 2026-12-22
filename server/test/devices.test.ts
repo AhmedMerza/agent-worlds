@@ -65,14 +65,16 @@ test('parseDevices and parseInfo: USB, Wi-Fi, emulator, unauthorized; the phone\
 test('AccessLog: each browser has its own secret; signing one out leaves the others', () => {
   const log = new AccessLog(join(tmp(), 'access.json'));
   const from = { ip: '1.2.3.4', route: 'fixed link' as const, via: 'password', agent: 'Mac' };
-  const mac = log.signIn('mac', from, 1000), phone = log.signIn('phone', { ...from, agent: 'Phone' }, 2000);
-  log.touch('mac', { ip: '9.9.9.9', route: 'network' }, 999_999);
+  const T = Date.now() - 60_000;
+  const mac = log.signIn('mac', from, T), phone = log.signIn('phone', { ...from, agent: 'Phone' }, T + 1000);
+  log.touch('mac', { ip: '9.9.9.9', route: 'network' }, T + 30_000);
   assert.deepEqual(log.devices().map((d) => d.device), ['phone', 'mac'], 'newest sign-in first, however recently each was seen');
-  assert.deepEqual(((d) => [d.ip, d.route, d.last])(log.devices().find((d) => d.device === 'mac')!), ['9.9.9.9', 'network', 999_999], 'a visit updates where it came from');
-  log.touch('mac', { ip: '9.9.9.9', route: 'network' }, 999_999 + 30_000);
-  assert.equal(log.devices().find((d) => d.device === 'mac')!.last, 999_999, 'same place within a minute: no write');
+  assert.deepEqual(((d) => [d.ip, d.route, d.last])(log.devices().find((d) => d.device === 'mac')!), ['9.9.9.9', 'network', T + 30_000], 'a visit from somewhere else updates where it came from');
+  log.touch('mac', { ip: '9.9.9.9', route: 'network' }, T + 50_000);
+  assert.equal(log.devices().find((d) => d.device === 'mac')!.last, T + 30_000, 'same place within a minute: no write');
   assert.ok(log.valid('mac', mac) && log.valid('phone', phone));
   assert.equal(log.valid('mac', phone), false, 'one browser\'s secret does not open another');
+  assert.equal(log.valid('mac', mac, T + 367 * 86_400_000), false, 'unused for over a year: expired, even with the right secret');
   assert.equal(log.legacyOk('mac'), false, 'with its own secret, the shared token no longer counts for it');
   assert.equal(log.signOut('phone'), true);
   assert.equal(log.valid('phone', phone), false);
@@ -230,7 +232,14 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
     assert.equal((await asBrowser('/api/devices/phone-control', { serial: 'emulator-5554', on: true })).status, 200);
     assert.equal(await view.closed, 4003);
     phone.sockets.length = 0;
-    const live = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, WH);
+    // an agent (shared token) may watch, but gets no control channel even with control on
+    const agentView = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, WH);
+    await until(() => agentView.msgs.length >= 1, 'agent view meta');
+    assert.equal(JSON.parse(agentView.msgs[0] as string).control, false);
+    assert.equal(phone.sockets.length, 1, 'no control socket for an agent');
+    phone.sockets.length = 0;
+    const live = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, { cookie: browserCookie, origin: base });
+    assert.equal(await agentView.closed, 4002);
     await until(() => phone.sockets.length === 2 && live.msgs.length >= 2, 'video and control sockets');
     live.ws.send(JSON.stringify({ t: 'touch', a: 0, x: 540, y: 1200 }));
     live.ws.send(JSON.stringify({ t: 'key', k: 'home' }));
@@ -243,14 +252,14 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
     assert.deepEqual([got.readInt32BE(60 + 10), got.readInt32BE(60 + 14)], [1079, 0]);
     assert.equal(JSON.parse(readFileSync(join(home, 'phones.json'), 'utf8')).control['emulator-5554'], true, 'remembered');
     const pushed = readFileSync(phone.log, 'utf8').match(/push \S+ (\S+)/g)!;
-    assert.equal(pushed.length, 2);
-    assert.notEqual(pushed[0], pushed[1], 'each run pushes its own file, so one run\'s cleanup cannot delete the next one\'s');
+    assert.equal(new Set(pushed).size, pushed.length, 'each run pushes its own file, so one run\'s cleanup cannot delete the next one\'s');
+    assert.equal(pushed.length, 3);
     // a second window takes the phone over; the first is told why, and its run is cleaned up
-    const second = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, WH);
+    const second = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, { cookie: browserCookie, origin: base });
     assert.equal(await live.closed, 4002);
-    await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 2, 'both earlier runs removed their adb forward');
+    await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 3, 'all three earlier runs removed their adb forward');
     second.ws.close();
-    await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 3, 'and the last one too');
+    await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 4, 'and the last one too');
   } finally { phone.close(); await app.close(); }
 });
 

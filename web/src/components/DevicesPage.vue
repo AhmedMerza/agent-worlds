@@ -37,7 +37,7 @@ const closeBtn = ref<HTMLButtonElement | null>(null)
 const opener = document.activeElement
 let motion: ReturnType<typeof openOverlay> = null
 onMounted(() => {
-  motion = openOverlay(root.value!, root.value!, opener?.tagName === 'BUTTON' ? opener : null, matchMedia('(max-width: 899px)').matches)
+  motion = openOverlay(root.value!, root.value!, opener?.tagName === 'BUTTON' ? opener : null, matchMedia('(max-width: 899px)').matches, true)
   closeBtn.value?.focus({ preventScroll: true }) // a modal page: keyboard and screen-reader focus start inside it
   void load(); timer = setInterval(() => { if (!document.hidden) void load() }, 3000)
 })

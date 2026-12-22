@@ -139,8 +139,9 @@ function attach(id: string, myGen: number) {
     if (myGen !== gen) return
     term?.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data))
   }
-  ws.onclose = () => {
+  ws.onclose = (e) => {
     if (myGen !== gen) return // a newer attach replaced this one
+    if (e.code === 4001) { location.reload(); return } // this browser was signed out
     link.value = 'closed'
     retryTimer = setTimeout(() => { if (myGen === gen) { term?.reset(); attach(attachId.value ?? id, myGen) } }, 2000) // the new attach repaints everything
   }

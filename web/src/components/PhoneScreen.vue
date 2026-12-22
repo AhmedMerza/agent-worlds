@@ -61,7 +61,7 @@ function onPacket(buf: ArrayBuffer) {
     config = data.slice()
     const codec = avcCodec(config)
     if (!codec) return fail('The phone sent a video format this page cannot read.')
-    decoder?.close()
+    closeDecoder()
     decoder = new VideoDecoder({ output: draw, error: (e) => fail(`The picture could not be decoded: ${e.message}`) })
     decoder.configure({ codec, optimizeForLatency: true })
     needKey = true
@@ -78,7 +78,9 @@ function onPacket(buf: ArrayBuffer) {
 const concat = (a: Uint8Array, b: Uint8Array) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o }
 
 function fail(text: string) { status.value = 'error'; message.value = text; close() }
-function close() { ws?.close(); ws = null; decoder?.close(); decoder = null; config = null }
+/** A decoder that failed is already closed, and closing it again throws. */
+function closeDecoder() { if (decoder && decoder.state !== 'closed') decoder.close(); decoder = null }
+function close() { ws?.close(); ws = null; closeDecoder(); config = null }
 
 function connect() {
   if (!('VideoDecoder' in window)) return
@@ -210,10 +212,12 @@ const buttons: { label: string; msg: ControlMsg }[] = [
         </label>
       </div>
 
-      <div class="pscreen-btns" role="group" aria-label="Phone buttons">
-        <button v-for="b in buttons" :key="b.label" class="btn" :disabled="!control || status !== 'live'" @click="send(b.msg)">{{ b.label }}</button>
+      <div class="pscreen-tools">
         <button class="btn" :disabled="shooting" @click="screenshot">{{ shooting ? 'Taking…' : 'Screenshot' }}</button>
         <button v-if="canFull" class="btn" :disabled="status !== 'live'" @click="fullScreen">Full screen</button>
+      </div>
+      <div class="pscreen-btns" role="group" aria-label="Phone buttons">
+        <button v-for="b in buttons" :key="b.label" class="btn" :disabled="!control || status !== 'live'" @click="send(b.msg)">{{ b.label }}</button>
       </div>
       <p v-if="!control" class="soon">The phone buttons need "Allow tap and type".</p>
       <p v-else-if="touch" class="soon">Tap the screen to tap the phone, drag to swipe. Recents shows the apps that are open.</p>

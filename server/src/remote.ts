@@ -86,6 +86,8 @@ export type Browser = { device: string; first: number; last: number; ip: string;
 /** A browser's sign-in: only a hash of its secret is kept. */
 type BrowserSession = Browser & { hash: string };
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+/** A sign-in cookie's lifetime (Max-Age), plus a day. */
+const YEAR = 366 * 86_400_000;
 
 /**
  * Who signed in (or tried), from where and how, kept in <home>/access.json (newest 500 tries), and each signed-in
@@ -117,15 +119,17 @@ export class AccessLog {
   signIn(device: string, from: Omit<Browser, 'device' | 'first' | 'last'>, at = Date.now()): string {
     const secret = randomBytes(24).toString('base64url');
     this.sessions[device] = { device, first: this.sessions[device]?.first ?? this.firstSeen(device) ?? at, last: at, ...from, hash: sha(secret) };
+    for (const [d, s] of Object.entries(this.sessions)) if (at - s.last > YEAR) delete this.sessions[d];
     delete this.out[device];
     delete this.seen[device];
     this.save(true);
     return secret;
   }
   /** The browser's own secret is the one it signed in with. */
-  valid(device: string | null, secret: string | null): boolean {
-    const h = device ? this.sessions[device]?.hash : undefined;
-    return !!h && !!secret && timingSafeEqual(Buffer.from(h), Buffer.from(sha(secret)));
+  valid(device: string | null, secret: string | null, at = Date.now()): boolean {
+    const s = device ? this.sessions[device] : undefined;
+    // Unused for longer than its cookie lives (a year): no longer valid, even if the cookie was copied.
+    return !!s && !!secret && at - s.last < YEAR && timingSafeEqual(Buffer.from(s.hash), Buffer.from(sha(secret)));
   }
   /** A browser holding the shared token from before: allowed unless it was signed out (or since got its own secret). */
   legacyOk(device: string | null): boolean { return !device || (!this.sessions[device] && !this.out[device]); }
@@ -143,7 +147,7 @@ export class AccessLog {
     delete this.sessions[device]; delete this.seen[device];
     this.out[device] = at;
     // A cookie lives a year at most: older sign-outs no longer need remembering.
-    for (const [d, t] of Object.entries(this.out)) if (at - t > 366 * 86_400_000) delete this.out[d];
+    for (const [d, t] of Object.entries(this.out)) if (at - t > YEAR) delete this.out[d];
     this.save(true);
     return true;
   }

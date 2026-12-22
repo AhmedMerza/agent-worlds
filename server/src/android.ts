@@ -78,6 +78,9 @@ export class Phones {
     const adb = this.adb();
     if (!adb) return [];
     const devices = parseDevices(await run(adb, ['devices', '-l'], 5_000).catch(() => ''));
+    // A Wi-Fi address or emulator name can come back as another device: its control permission doesn't outlive it.
+    const forget = Object.keys(this.control).filter((s) => !/^\w+$/.test(s) && !devices.some((d) => d.serial === s));
+    if (forget.length) { for (const s of forget) delete this.control[s]; this.saveControl(); }
     return Promise.all(devices.map(async (d) => {
       let i = this.info.get(d.serial);
       if (d.state === 'device' && (!i || Date.now() - i.at > 60_000)) {
@@ -94,14 +97,23 @@ export class Phones {
   canControl(serial: string): boolean { return !!this.control[serial]; }
   setControl(serial: string, on: boolean): void {
     if (on) this.control[serial] = true; else delete this.control[serial];
+    this.saveControl();
+  }
+  private saveControl(): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     writeFileSync(`${this.file}.tmp`, JSON.stringify({ control: this.control }) + '\n', { mode: 0o600 });
     renameSync(`${this.file}.tmp`, this.file);
   }
-  /** A full-size PNG of the screen (read-only: screencap). */
-  async screenshot(serial: string): Promise<Buffer> {
+  private shots = new Map<string, Promise<Buffer>>();
+  /** A full-size PNG of the screen (read-only: screencap). Calls while one is running share it. */
+  screenshot(serial: string): Promise<Buffer> {
+    const running = this.shots.get(serial);
+    if (running) return running;
     const adb = this.adb()!;
-    return new Promise((ok, fail) => execFile(adb, ['-s', serial, 'exec-out', 'screencap', '-p'], { encoding: 'buffer', timeout: 15_000, maxBuffer: 64 << 20 }, (err, out) => (err ? fail(err) : ok(out))));
+    const p = new Promise<Buffer>((ok, fail) => execFile(adb, ['-s', serial, 'exec-out', 'screencap', '-p'], { encoding: 'buffer', timeout: 15_000, maxBuffer: 64 << 20 }, (err, out) => (err ? fail(err) : ok(out))));
+    const shared = p.finally(() => this.shots.delete(serial));
+    this.shots.set(serial, shared);
+    return shared;
   }
 }
 
@@ -197,6 +209,8 @@ export class Screen extends EventEmitter {
   private video: Socket | null = null;
   private ctl: Socket | null = null;
   private port: string | null = null;
+  private remoteJar: string | null = null;
+  private started = false;
   private stopped = false;
   private log = '';
   private adb: string; private serial: string; private jar: string; private o: ScreenOptions;
@@ -208,8 +222,9 @@ export class Screen extends EventEmitter {
     // Its own file per run: the server deletes its file when it exits, which must not hit a newer run's.
     const remoteJar = `/data/local/tmp/agent-worlds-scrcpy-${scid}.jar`;
     // stop() may come while any step below is waiting: each step checks, and cleanup() undoes what exists so far.
+    this.remoteJar = remoteJar;
     await run(this.adb, [...s, 'push', this.jar, remoteJar], 30_000);
-    if (this.stopped) return;
+    if (this.stopped) return this.cleanup();
     this.port = (await run(this.adb, [...s, 'forward', 'tcp:0', `localabstract:scrcpy_${scid}`])).trim();
     if (this.stopped) return this.cleanup();
     const args = [
@@ -227,6 +242,7 @@ export class Screen extends EventEmitter {
 
     const parser = new VideoParser();
     this.video = await this.firstSocket();
+    this.started = true; // the phone's server is running: it removes its own file when it exits
     if (this.stopped) return this.cleanup();
     this.video.on('data', (b: Buffer) => { for (const e of parser.push(b)) this.emit('video', e); });
     this.video.once('close', () => this.end(this.lastError() ?? 'the screen connection closed'));
@@ -259,6 +275,9 @@ export class Screen extends EventEmitter {
     const port = this.port;
     this.port = null;
     if (port) run(this.adb, ['-s', this.serial, 'forward', '--remove', `tcp:${port}`]).catch(() => {});
+    // Stopped before the phone's server took over its file: remove it ourselves, so nothing is left on the phone.
+    if (this.remoteJar && !this.started) run(this.adb, ['-s', this.serial, 'shell', 'rm', '-f', this.remoteJar]).catch(() => {});
+    this.remoteJar = null;
   }
   private socket(): Promise<Socket> {
     return new Promise((ok, fail) => { const c = connect(Number(this.port), '127.0.0.1', () => ok(c)); c.once('error', fail); });
