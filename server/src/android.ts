@@ -77,9 +77,11 @@ export class Phones {
   async list(): Promise<Phone[]> {
     const adb = this.adb();
     if (!adb) return [];
-    const devices = parseDevices(await run(adb, ['devices', '-l'], 5_000).catch(() => ''));
+    const out = await run(adb, ['devices', '-l'], 5_000).catch(() => null);
+    const devices = parseDevices(out ?? '');
     // A Wi-Fi address or emulator name can come back as another device: its control permission doesn't outlive it.
-    const forget = Object.keys(this.control).filter((s) => !/^\w+$/.test(s) && !devices.some((d) => d.serial === s));
+    // Only after a listing that worked: a failed adb call is not "the phone went away".
+    const forget = out === null ? [] : Object.keys(this.control).filter((s) => !/^\w+$/.test(s) && !devices.some((d) => d.serial === s));
     if (forget.length) { for (const s of forget) delete this.control[s]; this.saveControl(); }
     return Promise.all(devices.map(async (d) => {
       let i = this.info.get(d.serial);
