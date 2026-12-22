@@ -1050,6 +1050,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       // ?token= link from before stops working too. Agents read the key file on every call and keep working.
       const who = browser(req);
       if (!who) return send(res, 403, { error: 'sign the other browsers out from a signed-in browser' });
+      try { token = newToken(home); } catch (e) { return send(res, 500, { error: `cannot write a new key: ${(e as Error).message}` }); } // first: nothing changes if it fails
       const mine = browserSockets.get(who.device ?? '') ?? new Set<WebSocket>();
       const gone = access.devices().filter((d) => d.device !== who.device);
       for (const d of gone) {
@@ -1057,7 +1058,6 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         access.add({ at: Date.now(), device: d.device, via: 'the Devices page', ok: true, out: true, ...client(req), agent: d.agent });
         for (const ws of browserSockets.get(d.device) ?? []) shut(ws, 4001, 'signed out');
       }
-      token = newToken(home);
       pairing.clear();
       for (const ws of keySockets) if (!mine.has(ws)) shut(ws, 4001, 'signed out');
       // This browser stays in: if it held the shared key, it gets its own secret now.
