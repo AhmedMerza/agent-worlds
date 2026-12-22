@@ -93,16 +93,18 @@ export class AccessLog {
   private file: string;
   entries: AccessEntry[] = [];
   /** Last visit of browsers that signed in before each had its own secret (they still hold the shared token). */
-  seen: Record<string, number> = {};
-  sessions: Record<string, BrowserSession> = {};
+  // Keyed by a browser's id from its cookie: objects with no prototype, so no id (`__proto__`) can reach anything else.
+  seen: Record<string, number> = Object.create(null);
+  sessions: Record<string, BrowserSession> = Object.create(null);
   /** Browsers signed out from the Devices page: their old shared-token cookie no longer lets them in. */
-  out: Record<string, number> = {};
+  out: Record<string, number> = Object.create(null);
   private dirty: NodeJS.Timeout | null = null;
   constructor(file: string) {
     this.file = file;
     try {
       const d = JSON.parse(readFileSync(file, 'utf8'));
-      this.entries = d.entries ?? []; this.seen = d.seen ?? {}; this.sessions = d.sessions ?? {}; this.out = d.out ?? {};
+      const bare = <T>(o: unknown) => Object.assign(Object.create(null), o) as Record<string, T>;
+      this.entries = d.entries ?? []; this.seen = bare(d.seen); this.sessions = bare(d.sessions); this.out = bare(d.out);
     } catch { /* first run */ }
   }
   add(e: AccessEntry): void {

@@ -81,6 +81,9 @@ type Opts = {
   transcribe?: Transcribe; extract?: Extract; fileIssue?: FileIssue;
 };
 
+/** This browser's id (aw_dev), only in the shape this server makes, so it is safe as a key. */
+const deviceId = (req: IncomingMessage) => { const d = cookie(req, 'aw_dev'); return d && /^[\w-]{6,40}$/.test(d) ? d : null; };
+
 function cookie(req: IncomingMessage, name: string): string | null {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const [k, ...v] = part.trim().split('=');
@@ -587,7 +590,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const signInCookies = (req: IncomingMessage, via: string) => {
     const secure = (req.socket as { encrypted?: boolean }).encrypted || req.headers['x-forwarded-proto'] === 'https';
     const attrs = `Max-Age=31536000; HttpOnly; SameSite=Strict; Path=/${secure ? '; Secure' : ''}`;
-    const device = cookie(req, 'aw_dev') ?? randomBytes(9).toString('base64url');
+    const device = deviceId(req) ?? randomBytes(9).toString('base64url');
     const { ip, route, agent } = client(req);
     const secret = access.signIn(device, { ip, route, agent, via });
     return { device, cookies: [`aw_token=${secret}; ${attrs}`, `aw_dev=${device}; ${attrs}`] };
@@ -633,7 +636,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
    * their own, which still works until that browser is signed out. Agents and the CLI send x-aw-token instead.
    */
   const browser = (req: IncomingMessage): { device: string | null; legacy: boolean } | null => {
-    const device = cookie(req, 'aw_dev'), t = cookie(req, 'aw_token');
+    const device = deviceId(req), t = cookie(req, 'aw_token');
     if (access.valid(device, t)) return { device, legacy: false };
     if (same(t, token) && access.legacyOk(device)) return { device, legacy: true };
     return null;
@@ -1021,7 +1024,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     if (url.pathname === '/api/devices/sign-out' && method === 'POST') {
       const b = await readBody(req);
-      if (typeof b.device !== 'string' || !b.device) return send(res, 400, { error: 'device required' });
+      if (typeof b.device !== 'string' || !/^[\w-]{6,40}$/.test(b.device)) return send(res, 400, { error: 'device required' });
       if (!access.signOut(b.device)) return send(res, 404, { error: 'that device is not signed in' });
       for (const ws of browserSockets.get(b.device) ?? []) ws.close(4001, 'signed out');
       if (b.device === cookie(req, 'aw_dev')) res.setHeader('set-cookie', ['aw_token=; Max-Age=0; Path=/', 'aw_dev=; Max-Age=0; Path=/']);

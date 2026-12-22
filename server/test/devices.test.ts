@@ -17,6 +17,10 @@ test('control messages match scrcpy 5.1 byte for byte', () => {
   assert.deepEqual([...control.key(ACTION.up, 66)], [0, 1, 0, 0, 0, 0x42, 0, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual([...control.text('hello, world!')], [1, 0, 0, 0, 0x0d, ...Buffer.from('hello, world!')]);
   assert.equal(control.text('x'.repeat(400)).length, 5 + 300, 'scrcpy refuses text over 300 bytes');
+  const ar = control.text('ب'.repeat(200)); // 2 bytes each: cut at 150 characters, not inside one
+  assert.equal(ar.readUInt32BE(1), 300);
+  assert.equal(ar.subarray(5).toString('utf8'), 'ب'.repeat(150));
+  assert.equal(control.text('👍'.repeat(100)).subarray(5).toString('utf8'), '👍'.repeat(75));
   assert.deepEqual([...control.back(ACTION.up)], [4, 1]);
   assert.deepEqual([...control.rotate()], [11]);
   assert.deepEqual([...control.touch(ACTION.down, 100, 200, 1080, 1920)], [
@@ -152,14 +156,21 @@ test('Devices: browsers sign out one by one, their open sockets close, old share
     assert.equal((await get('/api/state', a)).status, 200, 'the other browser stays in');
 
     // a cookie holding the shared token (signed in before this change) still works, and the page load moves it over
-    const legacy = await get('/', `aw_token=${TOKEN}; aw_dev=old`);
+    const legacy = await get('/', `aw_token=${TOKEN}; aw_dev=oldBrowser01`);
     const moved = legacy.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    assert.match(moved, /^aw_token=[\w-]{32}; aw_dev=old$/);
+    assert.match(moved, /^aw_token=[\w-]{32}; aw_dev=oldBrowser01$/);
     assert.equal((await get('/api/state', moved)).status, 200);
-    assert.equal((await get('/api/state', `aw_token=${TOKEN}; aw_dev=old`)).status, 401, 'now that it has its own, the shared token is no longer its key');
+    assert.equal((await get('/api/state', `aw_token=${TOKEN}; aw_dev=oldBrowser01`)).status, 401, 'now that it has its own, the shared token is no longer its key');
     // signing yourself out clears your cookies
     const self = await fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { cookie: a, 'content-type': 'application/json' }, body: JSON.stringify({ device: /aw_dev=([^;]+)/.exec(a)![1] }) });
     assert.ok(self.headers.getSetCookie().some((c) => /^aw_token=; Max-Age=0/.test(c)));
+    // a crafted device id is not used as a key: no session is found, and sign-out refuses it
+    const proto = (await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual', headers: { cookie: 'aw_dev=__proto__' } })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    assert.equal((await get('/api/state', proto)).status, 200, 'an id like __proto__ is just a key');
+    assert.equal((await get('/api/state', `aw_token=${TOKEN}; aw_dev=constructor`)).status, 200, 'and one with no session is a browser from before');
+    assert.equal((await fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { 'x-aw-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ device: '__proto__' }) })).status, 200);
+    assert.equal((await get('/api/state', proto)).status, 401);
+    assert.equal((await fetch(`${base}/api/devices/sign-out`, { method: 'POST', headers: { 'x-aw-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ device: 'a b' }) })).status, 400);
     // agents and the CLI keep using the shared token header
     assert.equal((await fetch(`${base}/api/state`, { headers: { 'x-aw-token': TOKEN } })).status, 200);
   } finally { await app.close(); }

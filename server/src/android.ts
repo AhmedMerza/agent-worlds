@@ -167,8 +167,9 @@ export const control = {
     const b = Buffer.alloc(14); b[0] = 0; b[1] = action; b.writeUInt32BE(keycode, 2); return b; // repeat and meta state 0
   },
   text(s: string): Buffer {
+    // At most 300 bytes (scrcpy's limit), cut between characters, never inside one.
     let t = Buffer.from(s, 'utf8');
-    if (t.length > 300) t = t.subarray(0, 300);
+    while (t.length > 300) t = Buffer.from((s = [...s].slice(0, -1).join('')), 'utf8');
     const b = Buffer.alloc(5 + t.length); b[0] = 1; b.writeUInt32BE(t.length, 1); t.copy(b, 5); return b;
   },
   /** A finger (scrcpy's generic finger pointer id) at x,y on a w×h frame. */
