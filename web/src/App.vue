@@ -12,6 +12,7 @@ import HelpOverlay from './components/HelpOverlay.vue'
 import NewTaskDialog from './components/NewTaskDialog.vue'
 import WorldsPanel from './components/WorldsPanel.vue'
 import PhoneDialog from './components/PhoneDialog.vue'
+import DevicesPage from './components/DevicesPage.vue'
 import PutInWorldDialog from './components/PutInWorldDialog.vue'
 import MoveSessionDialog from './components/MoveSessionDialog.vue'
 import RecentDialog from './components/RecentDialog.vue'
@@ -134,7 +135,7 @@ const numbers = computed<Record<string, number>>((prev) => {
 })
 const count = (st: string) => sessionList.value.filter((s) => s.state === st).length
 
-const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
+const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.devicesOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
 function onKey(e: KeyboardEvent) {
   const a = routeKey({
     key: e.key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey,
@@ -156,7 +157,7 @@ function onKey(e: KeyboardEvent) {
   else if (ui.worldsOpen && worldsPanel.value?.escape()) return
   else if (chatDrawer.value && !dialogOpen()) ui.chatDrawer = false
   else if (ui.needsOpen && !dialogOpen()) ui.needsOpen = false
-  else { menuOpen.value = false; help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
+  else { menuOpen.value = false; help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -212,6 +213,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
         <button class="hdr-btn toggle" :aria-pressed="!prefs.muted" title="Sound for new requests (M)" @click="onMute"><i aria-hidden="true" />Sound {{ prefs.muted ? 'off' : 'on' }}</button>
         <button v-if="notifySupported" class="hdr-btn toggle" :aria-pressed="prefs.notify" @click="onNotify"><i aria-hidden="true" />Notifications {{ prefs.notify ? 'on' : 'off' }}</button>
         <button class="hdr-btn" @click="ui.phoneOpen = true">Connect a device</button>
+        <button class="hdr-btn" @click="ui.devicesOpen = true">Devices</button>
         <button class="hdr-btn" aria-label="Keyboard shortcuts" @click="help = true"><kbd>?</kbd> Shortcuts</button>
       </div>
     </header>
@@ -270,7 +272,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     </div>
     <HelpOverlay v-if="help" @close="help = false" />
     <WorldsPanel v-if="ui.worldsOpen" ref="worldsPanel" @close="ui.worldsOpen = false" />
-    <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" />
+    <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" @devices="ui.phoneOpen = false; ui.devicesOpen = true" />
+    <Transition :css="false" @leave="leaveOverlay"><DevicesPage v-if="ui.devicesOpen" @close="ui.devicesOpen = false" /></Transition>
     <MoveSessionDialog v-if="ui.moveSession" :session-id="ui.moveSession" @close="ui.moveSession = null" />
     <PutInWorldDialog v-if="ui.putSession" :session-id="ui.putSession" @close="ui.putSession = null" @open-worlds="ui.worldsOpen = true" />
     <div v-if="ui.drag" class="drag-tag" :style="{ left: `${ui.drag.x}px`, top: `${ui.drag.y}px` }" aria-hidden="true">

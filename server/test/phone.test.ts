@@ -63,7 +63,7 @@ test('server: allow a phone address, pair once over it, stop allowing; config re
     assert.match(body.url, new RegExp(`^http://127\\.0\\.0\\.2:${port}/pair/[\\w-]{24}$`));
     const first = await getRaw('127.0.0.2', port, path);
     assert.equal(first.status, 302);
-    assert.match(first.cookie!, new RegExp(`^aw_token=${TOKEN};.*HttpOnly`));
+    assert.match(first.cookie!, /^aw_token=[\w-]{32};.*HttpOnly/, 'its own secret, not the shared token');
     assert.equal((await getRaw('127.0.0.2', port, path)).status, 401, 'the code is single use');
     assert.equal((await call('/api/phone')).body.lanReached, true, 'a phone got through over the network');
 
