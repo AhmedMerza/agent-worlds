@@ -745,6 +745,7 @@ pre.diff{max-height:320px;overflow:auto}
 .devices .btn.danger{background:var(--err);border-color:var(--err);color:var(--dark-ink)}
 .confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:13px}
 .confirm>span{flex-basis:100%}
+.dev-others{margin:10px 6px 0}
 .dev-history{margin-top:12px;font-size:13px}
 .dev-history summary{cursor:pointer;color:var(--muted);padding:8px 6px;min-height:44px;display:flex;align-items:center}
 .dev-history .access{list-style:none;margin:0;padding:0 6px;display:flex;flex-direction:column;gap:6px}

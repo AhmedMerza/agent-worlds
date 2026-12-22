@@ -263,6 +263,7 @@ export const setViewed = (id: string, path: string, viewed: boolean) => post(`${
 export const sessionConversation = (id: string) => api<{ turns: Turn[] }>('GET', `${base(id)}/history`)
 export const devicesInfo = () => api<DevicesInfo>('GET', '/api/devices')
 export const signOutDevice = (device: string) => api<unknown>('POST', '/api/devices/sign-out', { device })
+export const signOutOthers = () => api<{ signedOut: number }>('POST', '/api/devices/sign-out-others', {})
 export const setPhoneControl = (serial: string, on: boolean) => api<unknown>('POST', '/api/devices/phone-control', { serial, on })
 export const setPassword = (password: string) => api<unknown>('POST', '/api/password', { password })
 export const clearPassword = () => api<unknown>('DELETE', '/api/password')

@@ -194,6 +194,61 @@ test('Devices: browsers sign out one by one, their open sockets close, old share
   } finally { await app.close(); }
 });
 
+test('Devices: sign out all other browsers changes the shared key; this browser stays in, agents read the new key', async () => {
+  const home = tmp();
+  writeFileSync(join(home, 'token'), TOKEN + '\n');
+  const app = startServer({ ...parseConfig({}), port: 0 }, TOKEN, { home, procRoot: join(home, 'none'), phoneAddresses: () => [{ address: '127.0.0.1', iface: 'lo', kind: 'lan' }], adb: null });
+  await app.listen();
+  const port = (app.server.address() as { port: number }).port;
+  const base = `http://127.0.0.1:${port}`;
+  const signIn = async () => (await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual' })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const state = (headers: Record<string, string>) => fetch(`${base}/api/state`, { headers }).then((r) => r.status);
+  const others = (headers: Record<string, string>) => fetch(`${base}/api/devices/sign-out-others`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' });
+  try {
+    const me = await signIn(), other = await signIn();
+    const old = `aw_token=${TOKEN}; aw_dev=oldBrowser01`; // signed in before browsers had their own secret
+    const otherSock = await open(`ws://127.0.0.1:${port}/ws`, { cookie: other, origin: base });
+    const oldSock = await open(`ws://127.0.0.1:${port}/ws`, { cookie: old, origin: base });
+    const mySock = await open(`ws://127.0.0.1:${port}/ws`, { cookie: me, origin: base });
+    const qr: string = (await (await fetch(`${base}/api/phone/pair`, { method: 'POST', headers: { cookie: me, 'content-type': 'application/json' }, body: JSON.stringify({ address: '127.0.0.1' }) })).json()).url;
+
+    assert.equal((await others({ 'x-aw-token': TOKEN })).status, 403, 'agents cannot do it');
+    const r = await others({ cookie: me });
+    assert.equal(r.status, 200);
+    assert.deepEqual([await otherSock.closed, await oldSock.closed], [4001, 4001], 'their open pages close');
+    const key = readFileSync(join(home, 'token'), 'utf8').trim();
+    assert.match(key, /^[0-9a-f]{64}$/);
+    assert.notEqual(key, TOKEN, 'a new shared key is on disk, where aw-hook and aw-mcp read it');
+    assert.equal(await state({ cookie: me }), 200, 'this browser stays in');
+    assert.equal(mySock.ws.readyState, WebSocket.OPEN, 'and its own page stays open');
+    assert.equal(await state({ cookie: other }), 401);
+    assert.equal(await state({ cookie: old }), 401, 'a cookie holding the old key no longer works');
+    assert.equal(await state({ cookie: 'aw_token=' + TOKEN }), 401, 'not even without a browser id');
+    assert.equal((await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual' })).status, 401, 'old links stop working');
+    assert.equal(await state({ 'x-aw-token': TOKEN }), 401);
+    assert.equal(await state({ 'x-aw-token': key }), 200, 'agents keep working with the new key');
+    assert.equal((await fetch(`${base}${new URL(qr).pathname}`, { redirect: 'manual' })).status, 401, 'an unused QR code stops working');
+    const list = await (await fetch(`${base}/api/devices`, { headers: { cookie: me } })).json();
+    assert.equal(list.browsers.length, 1);
+    assert.equal(list.entries.filter((e: { out?: boolean }) => e.out).length, 1, "the listed browser's sign-out is in the history");
+    mySock.ws.close();
+  } finally { await app.close(); }
+});
+
+test('Devices: a browser still on the old key that signs the others out gets its own secret and stays in', async () => {
+  const home = tmp();
+  const app = startServer({ ...parseConfig({}), port: 0 }, TOKEN, { home, procRoot: join(home, 'none'), phoneAddresses: () => [], adb: null });
+  await app.listen();
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  try {
+    const r = await fetch(`${base}/api/devices/sign-out-others`, { method: 'POST', headers: { cookie: `aw_token=${TOKEN}; aw_dev=oldBrowser01`, 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(r.status, 200);
+    const mine = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    assert.match(mine, /^aw_token=[\w-]{32}; aw_dev=oldBrowser01$/);
+    assert.equal((await fetch(`${base}/api/state`, { headers: { cookie: mine } })).status, 200);
+  } finally { await app.close(); }
+});
+
 test('Devices: phones, screenshot, and a live screen whose control is off until turned on for that phone', async () => {
   const home = tmp();
   const phone = await fakePhone(home);

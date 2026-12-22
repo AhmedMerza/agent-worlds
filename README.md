@@ -718,8 +718,11 @@ Other environment variables: `AGENT_WORLDS_HOME` (config folder) and `AGENT_WORL
   and the terminal is a shell as you.
 - Every HTTP route and both websockets require the token (cookie `aw_token` or header
   `X-AW-Token`). The login cookie lasts a year, so you only enter the token again after clearing
-  cookies or changing it. The token is in `~/.config/agent-worlds/token` (mode 0600); delete it
-  and restart to rotate. The PWA manifest and icons are the only files served without it.
+  cookies or changing it. The token is in `~/.config/agent-worlds/token` (mode 0600). To change
+  it, use **Sign out all other browsers** on the Devices page (for a lost or stolen device): every
+  other browser is signed out, older token links and QR codes stop working, and running agents
+  switch to the new token on their next call, since their hooks read the file each time. Deleting
+  the file and restarting also works. The PWA manifest and icons are the only files served without it.
 - Requests that carry an `Origin` header, and the `Host` of every request, must be the server's
   own host:port or an `extraHosts` entry (otherwise 421 "unknown host").
 - Live state is in memory, while the identities needed to recover managed conversations are saved
