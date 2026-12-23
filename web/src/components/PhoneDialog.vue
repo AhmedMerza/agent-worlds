@@ -67,7 +67,7 @@ async function savePassword() {
   const had = info.value?.passwordSet
   if ((await run(setPassword(pw.value))) === null) return
   pw.value = ''; changingPw.value = false
-  pwSaved.value = had ? 'Password changed: the old one no longer works for new sign-ins.' : 'Password saved.'
+  pwSaved.value = had ? 'Password changed: the old one no longer works. Browsers already signed in stay in until you sign them out in Devices.' : 'Password saved.'
   await load()
 }
 async function removePassword() {
@@ -165,6 +165,7 @@ onMounted(load)
             <form v-else class="reply" @submit.prevent="savePassword">
               <input v-model="pw" class="reply-in" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" aria-label="New password">
               <button class="btn" :disabled="busy || pw.length < 10">Save password</button>
+              <button v-if="info.passwordSet" type="button" class="btn" @click="changingPw = false; pw = ''">Cancel</button>
             </form>
           </div>
 
