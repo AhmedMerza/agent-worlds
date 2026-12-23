@@ -225,6 +225,9 @@ test('Devices: sign out all other browsers changes the shared key; this browser 
     assert.equal(await state({ cookie: old }), 401, 'a cookie holding the old key no longer works');
     assert.equal(await state({ cookie: 'aw_token=' + TOKEN }), 401, 'not even without a browser id');
     assert.equal((await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual' })).status, 401, 'old links stop working');
+    assert.equal((await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual', headers: { cookie: old } })).status, 401, 'also for a browser that still holds the old key');
+    const kept = await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual', headers: { cookie: me } });
+    assert.deepEqual([kept.status, kept.headers.get('location')], [302, '/'], 'a bookmarked old link still opens the browser that stayed in');
     assert.equal(await state({ 'x-aw-token': TOKEN }), 401);
     assert.equal(await state({ 'x-aw-token': key }), 200, 'agents keep working with the new key');
     assert.equal((await fetch(`${base}${new URL(qr).pathname}`, { redirect: 'manual' })).status, 401, 'an unused QR code stops working');

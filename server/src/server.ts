@@ -684,7 +684,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
 
     if (!hostOk(req) && !(await lateFunnel(req))) return send(res, 421, { error: 'unknown host; add it to extraHosts in the config' });
     if (url.pathname === '/' && url.searchParams.has('token')) {
-      if (!same(url.searchParams.get('token'), token)) { logAccess(req, 'link with token', false); return sendHtml(res, 401, BAD_TOKEN_PAGE); }
+      if (!same(url.searchParams.get('token'), token)) {
+        // A bookmarked link from before "Sign out all other browsers" still opens the browser that stayed signed in.
+        if (browser(req)) { res.writeHead(302, { location: '/' }); return res.end(); }
+        logAccess(req, 'link with token', false); return sendHtml(res, 401, BAD_TOKEN_PAGE);
+      }
       return login(req, res, 'link with token');
     }
     if (method === 'GET' && url.pathname.startsWith('/pair/')) {
