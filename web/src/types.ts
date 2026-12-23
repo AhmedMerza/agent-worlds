@@ -141,4 +141,6 @@ export type DevicesInfo = {
   you: string | null
   adb: boolean
   phones: Phone[]
+  /** Whether a password is set: someone who knows it can sign in again after a sign-out. */
+  password: boolean
 }

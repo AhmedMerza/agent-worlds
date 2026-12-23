@@ -273,7 +273,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     <HelpOverlay v-if="help" @close="help = false" />
     <WorldsPanel v-if="ui.worldsOpen" ref="worldsPanel" @close="ui.worldsOpen = false" />
     <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" @devices="ui.phoneOpen = false; ui.devicesOpen = true" />
-    <Transition :css="false" @leave="leaveOverlay"><DevicesPage v-if="ui.devicesOpen" @close="ui.devicesOpen = false" /></Transition>
+    <Transition :css="false" @leave="leaveOverlay"><DevicesPage v-if="ui.devicesOpen" @close="ui.devicesOpen = false" @connect="ui.devicesOpen = false; ui.phoneOpen = true" /></Transition>
     <MoveSessionDialog v-if="ui.moveSession" :session-id="ui.moveSession" @close="ui.moveSession = null" />
     <PutInWorldDialog v-if="ui.putSession" :session-id="ui.putSession" @close="ui.putSession = null" @open-worlds="ui.worldsOpen = true" />
     <div v-if="ui.drag" class="drag-tag" :style="{ left: `${ui.drag.x}px`, top: `${ui.drag.y}px` }" aria-hidden="true">

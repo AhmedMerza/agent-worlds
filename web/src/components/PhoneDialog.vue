@@ -11,6 +11,8 @@ const error = ref('')
 const busy = ref(false)
 const pw = ref('')
 const changingPw = ref(false)
+/** Said after Save, so it is clear the new password took: the line above looks the same before and after. */
+const pwSaved = ref('')
 /** The one-time login link currently shown as a QR code ('tunnel' for the public link, 'funnel' for the fixed one). */
 const code = ref<{ address: string; url: string; expiresAt: number } | null>(null)
 const now = ref(Date.now())
@@ -62,8 +64,10 @@ async function showCode(address: string) {
   if (r) code.value = { address, ...r }
 }
 async function savePassword() {
+  const had = info.value?.passwordSet
   if ((await run(setPassword(pw.value))) === null) return
   pw.value = ''; changingPw.value = false
+  pwSaved.value = had ? 'Password changed: the old one no longer works. Browsers already signed in stay in until you sign them out in Devices.' : 'Password saved.'
   await load()
 }
 async function removePassword() {
@@ -156,10 +160,12 @@ onMounted(load)
             <span class="lbl">1. Password</span>
             <template v-if="info.passwordSet && !changingPw">
               <p class="why">Password is set. <button class="linkbtn" @click="changingPw = true">Change</button> · <button class="linkbtn" :disabled="busy" @click="removePassword">Remove (also turns the links off)</button></p>
+              <p v-if="pwSaved" class="ok-note" role="status">✓ {{ pwSaved }}</p>
             </template>
             <form v-else class="reply" @submit.prevent="savePassword">
               <input v-model="pw" class="reply-in" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" aria-label="New password">
               <button class="btn" :disabled="busy || pw.length < 10">Save password</button>
+              <button v-if="info.passwordSet" type="button" class="btn" @click="changingPw = false; pw = ''">Cancel</button>
             </form>
           </div>
 

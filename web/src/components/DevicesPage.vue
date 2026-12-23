@@ -6,7 +6,7 @@ import { ageText, deviceText } from '../logic'
 import PhoneScreen from './PhoneScreen.vue'
 import { enterRow, leaveRow, openOverlay, pop } from '../motion'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; connect: [] }>()
 const info = ref<DevicesInfo | null>(null)
 const error = ref('')
 const now = ref(Date.now())
@@ -16,6 +16,8 @@ const confirming = ref<string | null>(null)
 const busy = ref<string | null>(null)
 /** Said after a sign-out, so it is clear it worked. */
 const notice = ref('')
+/** After signing the others out with a password set: the confirm's link to change it is gone, so the notice keeps it. */
+const noticePw = ref(false)
 /** This browser first, then the rest in the server's fixed order (newest sign-in first). */
 const browsers = computed(() => { const all = info.value?.browsers ?? []; const me = all.filter((b) => b.device === info.value?.you); return [...me, ...all.filter((b) => b.device !== info.value?.you)] })
 
@@ -61,7 +63,7 @@ async function signOut(b: Browser) {
   busy.value = null; confirming.value = null
   if (!r.ok) { error.value = r.error; return }
   if (b.device === info.value?.you) { location.href = '/'; return }
-  notice.value = `${deviceText(b.agent)} is signed out. To get back in it needs the password, or a new QR code or link from this computer.`
+  noticePw.value = false; notice.value = `${deviceText(b.agent)} is signed out. To get back in it needs the password, or a new QR code or link from this computer.`
   await load()
 }
 const OTHERS = '*others' // not a browser id: those are letters, digits, - and _
@@ -80,6 +82,7 @@ async function signOutAllOthers() {
   if (!r.ok) { error.value = r.error; return }
   const n = r.data.signedOut
   notice.value = `${n === 1 ? '1 browser is' : `${n} browsers are`} signed out, and the shared key is new: older token links and QR codes no longer work. Running agents switch to the new key by themselves.`
+  noticePw.value = !!info.value?.password
   await load()
 }
 </script>
@@ -96,7 +99,7 @@ async function signOutAllOthers() {
 
     <div :class="['devices-body', { picked: !!phone }]">
       <div class="devices-list">
-        <section aria-labelledby="phones-h" data-enter>
+        <section aria-labelledby="phones-h" :class="{ later: info && !info.phones.length }" data-enter>
           <h3 id="phones-h" class="sec">Phones on this PC <span v-if="info?.phones.length" ref="phonesCount" class="dev-count">{{ info.phones.length }}</span></h3>
           <p v-if="!info" class="soon">Looking for phones…</p>
           <p v-else-if="!info.adb" class="hint">Android's adb tool isn't installed on this PC, so phones can't be listed. Install Android platform-tools, then plug a phone in.</p>
@@ -123,7 +126,7 @@ async function signOutAllOthers() {
 
         <section aria-labelledby="browsers-h" data-enter>
           <h3 id="browsers-h" class="sec">Signed-in browsers <span v-if="info?.browsers.length" ref="browsersCount" class="dev-count">{{ info.browsers.length }}</span></h3>
-          <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+          <p v-if="notice" class="notice" role="status">{{ notice }}<template v-if="noticePw"> If someone may know the password, <button class="linkbtn" @click="emit('connect')">change it in Connect a device</button>.</template></p>
           <p v-if="info && !info.browsers.length" class="hint">No browser has signed in with its own sign-in yet. This one gets one the next time the page loads.</p>
           <TransitionGroup tag="ul" class="dev-rows" :css="false" @enter="enterRow" @leave="leaveRow">
             <li v-for="(b, i) in browsers" :key="b.device" class="dev-row" :data-index="i">
@@ -149,7 +152,7 @@ async function signOutAllOthers() {
           <div v-if="others || browsers.some((b) => b.legacy)" ref="othersBox" class="dev-others">
             <button v-if="confirming !== OTHERS" class="btn subtle" @click="askOthers">Sign out all other browsers</button>
             <span v-else class="confirm" role="group" aria-label="Sign out all other browsers?">
-              <span>Sign out every browser except this one, and change the shared key? Their open pages close, and older token links and QR codes stop working. Running agents keep working. If someone may know the password, change it too.</span>
+              <span>Sign out every browser except this one, and change the shared key? Their open pages close, and older token links and QR codes stop working. Running agents keep working.<template v-if="info?.password"> A password is set: if someone may know it, <button class="linkbtn" @click="emit('connect')">change it in Connect a device</button>.</template></span>
               <button class="btn danger" :disabled="busy === OTHERS" @click="signOutAllOthers">{{ busy === OTHERS ? 'Signing out…' : 'Sign out all others' }}</button>
               <button class="btn" @click="cancelOthers">Cancel</button>
             </span>

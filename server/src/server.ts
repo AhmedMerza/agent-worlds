@@ -1016,7 +1016,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     if (url.pathname === '/api/devices' && method === 'GET') {
       const adb = phones.adb();
-      return send(res, 200, { browsers: access.devices(), you: cookie(req, 'aw_dev'), entries: access.entries.slice(0, 100), adb: !!adb, phones: adb ? await phones.list() : [] });
+      return send(res, 200, { browsers: access.devices(), you: cookie(req, 'aw_dev'), entries: access.entries.slice(0, 100), adb: !!adb, phones: adb ? await phones.list() : [], password: password.isSet() });
     }
     if (url.pathname === '/api/devices/phone-control' && method === 'POST') {
       const b = await readBody(req);
