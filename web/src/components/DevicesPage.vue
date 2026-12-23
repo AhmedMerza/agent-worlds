@@ -67,8 +67,12 @@ async function signOut(b: Browser) {
 const OTHERS = '*others' // not a browser id: those are letters, digits, - and _
 const others = computed(() => browsers.value.filter((b) => b.device !== info.value?.you).length)
 const othersBox = ref<HTMLElement | null>(null)
-/** The question opens under a long list: bring its buttons into view. */
-function askOthers() { confirming.value = OTHERS; void nextTick(() => othersBox.value?.scrollIntoView({ block: 'nearest' })) }
+/** The question opens under a long list: bring its buttons into view, and keep keyboard focus on it (Cancel, the safe one). */
+function askOthers() {
+  confirming.value = OTHERS
+  void nextTick(() => { othersBox.value?.scrollIntoView({ block: 'nearest' }); othersBox.value?.querySelector<HTMLButtonElement>('.confirm .btn:not(.danger)')?.focus() })
+}
+function cancelOthers() { confirming.value = null; void nextTick(() => othersBox.value?.querySelector<HTMLButtonElement>('.btn')?.focus()) }
 async function signOutAllOthers() {
   busy.value = OTHERS
   const r = await signOutOthers()
@@ -147,7 +151,7 @@ async function signOutAllOthers() {
             <span v-else class="confirm" role="group" aria-label="Sign out all other browsers?">
               <span>Sign out every browser except this one, and change the shared key? Their open pages close, and older token links and QR codes stop working. Running agents keep working. If someone may know the password, change it too.</span>
               <button class="btn danger" :disabled="busy === OTHERS" @click="signOutAllOthers">{{ busy === OTHERS ? 'Signing out…' : 'Sign out all others' }}</button>
-              <button class="btn" @click="confirming = null">Cancel</button>
+              <button class="btn" @click="cancelOthers">Cancel</button>
             </span>
           </div>
           <details v-if="info?.entries.length" class="dev-history">
