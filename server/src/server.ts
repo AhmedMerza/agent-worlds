@@ -8,7 +8,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { homeDir, MAX_SPAWNED, type Config } from './config.ts';
+import { homeDir, MAX_SPAWNED, newToken, type Config } from './config.ts';
 import { Store, workerLabel, type Session } from './store.ts';
 import { AGENTS, MODEL_FLAG, defaultAgent, installed as onPath, isAgent, isModelId, parseSpawnAgents, type AgentId, type Provider, type SpawnAgents } from './agents.ts';
 import { fromGemini, toGemini } from './gemini.ts';
@@ -649,8 +649,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const shut = (ws: WebSocket, code: number, why: string) => { ws.close(code, why); setTimeout(() => ws.terminate(), 1000).unref(); };
   /** Open sockets per browser, closed when it is signed out. */
   const browserSockets = new Map<string, Set<WebSocket>>();
+  /** Open sockets let in by the shared key (a browser from before its own secret, or x-aw-token), closed when it changes. */
+  const keySockets = new Set<WebSocket>();
   const ownSocket = (req: IncomingMessage, ws: WebSocket) => {
-    const dev = browser(req)?.device;
+    const who = browser(req), dev = who?.device;
+    if (!who || who.legacy) { keySockets.add(ws); ws.once('close', () => keySockets.delete(ws)); }
     if (!dev) return;
     const set = browserSockets.get(dev) ?? new Set();
     browserSockets.set(dev, set.add(ws));
@@ -681,7 +684,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
 
     if (!hostOk(req) && !(await lateFunnel(req))) return send(res, 421, { error: 'unknown host; add it to extraHosts in the config' });
     if (url.pathname === '/' && url.searchParams.has('token')) {
-      if (!same(url.searchParams.get('token'), token)) { logAccess(req, 'link with token', false); return sendHtml(res, 401, BAD_TOKEN_PAGE); }
+      if (!same(url.searchParams.get('token'), token)) {
+        // A bookmarked link from before "Sign out all other browsers" still opens the browser that stayed signed in.
+        if (browser(req)) { res.writeHead(302, { location: '/' }); return res.end(); }
+        logAccess(req, 'link with token', false); return sendHtml(res, 401, BAD_TOKEN_PAGE);
+      }
       return login(req, res, 'link with token');
     }
     if (method === 'GET' && url.pathname.startsWith('/pair/')) {
@@ -1041,6 +1048,25 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       for (const ws of browserSockets.get(b.device) ?? []) shut(ws, 4001, 'signed out');
       if (b.device === cookie(req, 'aw_dev')) res.setHeader('set-cookie', ['aw_token=; Max-Age=0; Path=/', 'aw_dev=; Max-Age=0; Path=/']);
       return send(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/devices/sign-out-others' && method === 'POST') {
+      // For a lost or stolen device: every other browser is signed out, and the shared key changes, so a cookie or
+      // ?token= link from before stops working too. Agents read the key file on every call and keep working.
+      const who = browser(req);
+      if (!who) return send(res, 403, { error: 'sign the other browsers out from a signed-in browser' });
+      try { token = newToken(home); } catch (e) { return send(res, 500, { error: `cannot write a new key: ${(e as Error).message}` }); } // first: nothing changes if it fails
+      const mine = browserSockets.get(who.device ?? '') ?? new Set<WebSocket>();
+      const gone = access.devices().filter((d) => d.device !== who.device);
+      for (const d of gone) {
+        access.signOut(d.device);
+        access.add({ at: Date.now(), device: d.device, via: 'the Devices page', ok: true, out: true, ...client(req), agent: d.agent });
+        for (const ws of browserSockets.get(d.device) ?? []) shut(ws, 4001, 'signed out');
+      }
+      pairing.clear();
+      for (const ws of keySockets) if (!mine.has(ws)) shut(ws, 4001, 'signed out');
+      // This browser stays in: if it held the shared key, it gets its own secret now.
+      if (who.legacy) res.setHeader('set-cookie', signInCookies(req, access.devices().find((d) => d.device === who.device)?.via ?? 'an older sign-in').cookies);
+      return send(res, 200, { ok: true, signedOut: gone.length });
     }
     if (url.pathname === '/api/password' && method === 'POST') {
       const b = await readBody(req);

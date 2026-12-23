@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Browser, DevicesInfo, Phone } from '../types'
-import { devicesInfo, signOutDevice } from '../store'
+import { devicesInfo, signOutDevice, signOutOthers } from '../store'
 import { ageText, deviceText } from '../logic'
 import PhoneScreen from './PhoneScreen.vue'
 import { enterRow, leaveRow, openOverlay, pop } from '../motion'
@@ -11,7 +11,7 @@ const info = ref<DevicesInfo | null>(null)
 const error = ref('')
 const now = ref(Date.now())
 const selected = ref<string | null>(null)
-/** The browser whose sign-out is being confirmed, and one being signed out. */
+/** The browser whose sign-out is being confirmed, and one being signed out ('*others': all but this one). */
 const confirming = ref<string | null>(null)
 const busy = ref<string | null>(null)
 /** Said after a sign-out, so it is clear it worked. */
@@ -62,6 +62,24 @@ async function signOut(b: Browser) {
   if (!r.ok) { error.value = r.error; return }
   if (b.device === info.value?.you) { location.href = '/'; return }
   notice.value = `${deviceText(b.agent)} is signed out. To get back in it needs the password, or a new QR code or link from this computer.`
+  await load()
+}
+const OTHERS = '*others' // not a browser id: those are letters, digits, - and _
+const others = computed(() => browsers.value.filter((b) => b.device !== info.value?.you).length)
+const othersBox = ref<HTMLElement | null>(null)
+/** The question opens under a long list: bring its buttons into view, and keep keyboard focus on it (Cancel, the safe one). */
+function askOthers() {
+  confirming.value = OTHERS
+  void nextTick(() => { othersBox.value?.scrollIntoView({ block: 'nearest' }); othersBox.value?.querySelector<HTMLButtonElement>('.confirm .btn:not(.danger)')?.focus() })
+}
+function cancelOthers() { confirming.value = null; void nextTick(() => othersBox.value?.querySelector<HTMLButtonElement>('.btn')?.focus()) }
+async function signOutAllOthers() {
+  busy.value = OTHERS
+  const r = await signOutOthers()
+  busy.value = null; confirming.value = null
+  if (!r.ok) { error.value = r.error; return }
+  const n = r.data.signedOut
+  notice.value = `${n === 1 ? '1 browser is' : `${n} browsers are`} signed out, and the shared key is new: older token links and QR codes no longer work. Running agents switch to the new key by themselves.`
   await load()
 }
 </script>
@@ -120,7 +138,7 @@ async function signOut(b: Browser) {
                 <span class="soon"><span :class="['dev-seen', { online: online(b) }]">{{ seen(b) }}</span> · {{ ROUTE[b.route] ?? b.route }} · <bdi class="ip">{{ b.ip }}</bdi></span>
                 <span class="soon">Signed in {{ ageText(b.first, now) }} by {{ VIA[b.via] ?? b.via }}</span>
                 <span v-if="confirming === b.device" class="confirm" role="group" :aria-label="`Sign out ${deviceText(b.agent)}?`">
-                  <span>{{ b.device === info?.you ? 'Sign out this browser? You go to the sign-in page.' : b.legacy ? 'Sign it out? Its open pages close. It still holds the shared key, so someone who edits its cookies could get back in: if it was lost or stolen, change the shared key too.' : 'Sign it out? It needs the password again, and its open pages close.' }}</span>
+                  <span>{{ b.device === info?.you ? 'Sign out this browser? You go to the sign-in page.' : b.legacy ? 'Sign it out? Its open pages close. It still holds the shared key, so someone who edits its cookies could get back in: if it was lost or stolen, use Sign out all other browsers below, which also changes the shared key.' : 'Sign it out? It needs the password again, and its open pages close.' }}</span>
                   <button class="btn danger" :disabled="busy === b.device" @click="signOut(b)">{{ busy === b.device ? 'Signing out…' : 'Sign out' }}</button>
                   <button class="btn" @click="confirming = null">Cancel</button>
                 </span>
@@ -128,6 +146,14 @@ async function signOut(b: Browser) {
               <button v-if="confirming !== b.device" class="btn subtle" :aria-label="`Sign out ${deviceText(b.agent)}`" @click="confirming = b.device">Sign out</button>
             </li>
           </TransitionGroup>
+          <div v-if="others || browsers.some((b) => b.legacy)" ref="othersBox" class="dev-others">
+            <button v-if="confirming !== OTHERS" class="btn subtle" @click="askOthers">Sign out all other browsers</button>
+            <span v-else class="confirm" role="group" aria-label="Sign out all other browsers?">
+              <span>Sign out every browser except this one, and change the shared key? Their open pages close, and older token links and QR codes stop working. Running agents keep working. If someone may know the password, change it too.</span>
+              <button class="btn danger" :disabled="busy === OTHERS" @click="signOutAllOthers">{{ busy === OTHERS ? 'Signing out…' : 'Sign out all others' }}</button>
+              <button class="btn" @click="cancelOthers">Cancel</button>
+            </span>
+          </div>
           <details v-if="info?.entries.length" class="dev-history">
             <summary>Every sign-in and failed try ({{ info.entries.length }})</summary>
             <ul class="access">

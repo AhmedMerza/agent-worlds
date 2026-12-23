@@ -36,6 +36,8 @@ export class Pairing {
     this.codes.set(code, expiresAt);
     return { code, expiresAt };
   }
+  /** Codes not yet used stop working (all other browsers were signed out). */
+  clear(): void { this.codes.clear(); }
   redeem(code: string): boolean {
     const exp = this.codes.get(code);
     this.codes.delete(code);
