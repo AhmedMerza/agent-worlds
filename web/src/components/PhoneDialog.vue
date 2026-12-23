@@ -67,7 +67,7 @@ async function savePassword() {
   const had = info.value?.passwordSet
   if ((await run(setPassword(pw.value))) === null) return
   pw.value = ''; changingPw.value = false
-  pwSaved.value = had ? 'Password changed: the old one no longer signs anyone in.' : 'Password saved.'
+  pwSaved.value = had ? 'Password changed: the old one no longer works for new sign-ins.' : 'Password saved.'
   await load()
 }
 async function removePassword() {
