@@ -16,6 +16,8 @@ const confirming = ref<string | null>(null)
 const busy = ref<string | null>(null)
 /** Said after a sign-out, so it is clear it worked. */
 const notice = ref('')
+/** After signing the others out with a password set: the confirm's link to change it is gone, so the notice keeps it. */
+const noticePw = ref(false)
 /** This browser first, then the rest in the server's fixed order (newest sign-in first). */
 const browsers = computed(() => { const all = info.value?.browsers ?? []; const me = all.filter((b) => b.device === info.value?.you); return [...me, ...all.filter((b) => b.device !== info.value?.you)] })
 
@@ -61,7 +63,7 @@ async function signOut(b: Browser) {
   busy.value = null; confirming.value = null
   if (!r.ok) { error.value = r.error; return }
   if (b.device === info.value?.you) { location.href = '/'; return }
-  notice.value = `${deviceText(b.agent)} is signed out. To get back in it needs the password, or a new QR code or link from this computer.`
+  noticePw.value = false; notice.value = `${deviceText(b.agent)} is signed out. To get back in it needs the password, or a new QR code or link from this computer.`
   await load()
 }
 const OTHERS = '*others' // not a browser id: those are letters, digits, - and _
@@ -80,6 +82,7 @@ async function signOutAllOthers() {
   if (!r.ok) { error.value = r.error; return }
   const n = r.data.signedOut
   notice.value = `${n === 1 ? '1 browser is' : `${n} browsers are`} signed out, and the shared key is new: older token links and QR codes no longer work. Running agents switch to the new key by themselves.`
+  noticePw.value = !!info.value?.password
   await load()
 }
 </script>
@@ -123,7 +126,7 @@ async function signOutAllOthers() {
 
         <section aria-labelledby="browsers-h" data-enter>
           <h3 id="browsers-h" class="sec">Signed-in browsers <span v-if="info?.browsers.length" ref="browsersCount" class="dev-count">{{ info.browsers.length }}</span></h3>
-          <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+          <p v-if="notice" class="notice" role="status">{{ notice }}<template v-if="noticePw"> If someone may know the password, <button class="linkbtn" @click="emit('connect')">change it in Connect a device</button>.</template></p>
           <p v-if="info && !info.browsers.length" class="hint">No browser has signed in with its own sign-in yet. This one gets one the next time the page loads.</p>
           <TransitionGroup tag="ul" class="dev-rows" :css="false" @enter="enterRow" @leave="leaveRow">
             <li v-for="(b, i) in browsers" :key="b.device" class="dev-row" :data-index="i">
