@@ -6,7 +6,7 @@ import { ageText, deviceText } from '../logic'
 import PhoneScreen from './PhoneScreen.vue'
 import { enterRow, leaveRow, openOverlay, pop } from '../motion'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; connect: [] }>()
 const info = ref<DevicesInfo | null>(null)
 const error = ref('')
 const now = ref(Date.now())
@@ -96,7 +96,7 @@ async function signOutAllOthers() {
 
     <div :class="['devices-body', { picked: !!phone }]">
       <div class="devices-list">
-        <section aria-labelledby="phones-h" data-enter>
+        <section aria-labelledby="phones-h" :class="{ later: info && !info.phones.length }" data-enter>
           <h3 id="phones-h" class="sec">Phones on this PC <span v-if="info?.phones.length" ref="phonesCount" class="dev-count">{{ info.phones.length }}</span></h3>
           <p v-if="!info" class="soon">Looking for phones…</p>
           <p v-else-if="!info.adb" class="hint">Android's adb tool isn't installed on this PC, so phones can't be listed. Install Android platform-tools, then plug a phone in.</p>
@@ -149,7 +149,7 @@ async function signOutAllOthers() {
           <div v-if="others || browsers.some((b) => b.legacy)" ref="othersBox" class="dev-others">
             <button v-if="confirming !== OTHERS" class="btn subtle" @click="askOthers">Sign out all other browsers</button>
             <span v-else class="confirm" role="group" aria-label="Sign out all other browsers?">
-              <span>Sign out every browser except this one, and change the shared key? Their open pages close, and older token links and QR codes stop working. Running agents keep working. If someone may know the password, change it too.</span>
+              <span>Sign out every browser except this one, and change the shared key? Their open pages close, and older token links and QR codes stop working. Running agents keep working.<template v-if="info?.password"> A password is set: if someone may know it, <button class="linkbtn" @click="emit('connect')">change it in Connect a device</button>.</template></span>
               <button class="btn danger" :disabled="busy === OTHERS" @click="signOutAllOthers">{{ busy === OTHERS ? 'Signing out…' : 'Sign out all others' }}</button>
               <button class="btn" @click="cancelOthers">Cancel</button>
             </span>

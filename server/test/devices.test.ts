@@ -153,6 +153,7 @@ test('Devices: browsers sign out one by one, their open sockets close, old share
     const list = await (await get('/api/devices', a)).json();
     assert.equal(list.browsers.length, 2);
     assert.equal(list.adb, false);
+    assert.equal(list.password, false, 'the page can say whether a password is set');
     const [bDev] = /aw_dev=([^;]+)/.exec(b)!.slice(1);
     const sock = await open(`ws://127.0.0.1:${port}/ws`, { cookie: b, origin: base });
 

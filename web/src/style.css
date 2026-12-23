@@ -720,6 +720,7 @@ pre.diff{max-height:320px;overflow:auto}
 .devices-err{padding:8px 20px}
 .devices-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(320px,400px) 1fr}
 .devices-list{overflow:auto;border-right:1px solid var(--line);padding:16px 14px 32px;display:flex;flex-direction:column;gap:22px}
+.devices-list .later{order:1} /* no phone listed: the browsers come first */
 .devices-list .sec{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 6px 8px;display:flex;align-items:center;gap:8px}
 .devices-list .dev-count{letter-spacing:0;border:1px solid var(--line);border-radius:999px;padding:0 7px;font-size:11px}
 .dev-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}

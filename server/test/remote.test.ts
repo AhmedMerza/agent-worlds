@@ -60,6 +60,7 @@ test('public link: needs a password, logs who came in from where, lockout, off a
     assert.equal((await api('POST', '/api/tunnel', { on: true })).status, 400, 'no password, no public link');
     assert.equal((await api('POST', '/api/password', { password: 'short' })).status, 400);
     assert.equal((await api('POST', '/api/password', { password: 'a long enough secret' })).status, 200);
+    assert.equal(JSON.parse((await api('GET', '/api/devices')).body).password, true, 'Devices can say a password is set');
     assert.equal(JSON.parse((await api('POST', '/api/tunnel', { on: true })).body).url, `https://${TH}`);
     assert.equal(JSON.parse((await api('GET', '/api/phone')).body).tunnel, `https://${TH}`);
 
