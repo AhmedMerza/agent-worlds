@@ -1,5 +1,5 @@
 import { setupOptions, type SetupOptions } from './worktree-setup.ts';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -132,7 +132,8 @@ export function ensureToken(dir = homeDir()): string {
 export function newToken(dir = homeDir()): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const t = randomBytes(32).toString('hex'), file = join(dir, 'token');
-  writeFileSync(`${file}.tmp`, t + '\n', { mode: 0o600 });
+  rmSync(`${file}.tmp`, { force: true }); // a leftover file would keep its own mode
+  writeFileSync(`${file}.tmp`, t + '\n', { mode: 0o600, flag: 'wx' });
   renameSync(`${file}.tmp`, file);
   return t;
 }
