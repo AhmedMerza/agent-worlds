@@ -64,7 +64,7 @@ async function scanProcesses(procRoot = '/proc'): Promise<ProcessScan | null> {
   const scan: ProcessScan = { paths: new Set(), git: false, unknown: false };
   const add = (path: string) => scan.paths.add(path.replace(/ \(deleted\)$/, ''));
   const isGit = (name: string) => /^git(?:-|$)/.test(name);
-  for (const pid of names.filter((n) => /^\d+$/.test(n))) {
+  const look = async (pid: string) => {
     const folder = join(procRoot, pid);
     let denied = false;
     const read = async <T>(fn: () => Promise<T>): Promise<T | null> => {
@@ -92,11 +92,14 @@ async function scanProcesses(procRoot = '/proc'): Promise<ProcessScan | null> {
       const path = line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/)?.[1];
       if (path) add(path.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))));
     }
-    if (!denied) continue;
+    if (!denied) return;
     // Readable for everyone, whoever owns the process.
     if (isGit((await readFile(join(folder, 'comm'), 'utf8').catch(() => '')).trim())) scan.git = true;
     for (const arg of (await readFile(join(folder, 'cmdline'), 'utf8').catch(() => '')).split('\0')) if (arg.startsWith('/')) add(arg);
-  }
+  };
+  // Several at a time: one after another took 4 s on a busy machine, and a removal looks three times.
+  const pids = names.filter((n) => /^\d+$/.test(n));
+  await Promise.all(Array.from({ length: 16 }, async () => { for (let pid = pids.pop(); pid; pid = pids.pop()) await look(pid); }));
   return scan;
 }
 
@@ -307,17 +310,17 @@ export class WorktreeCleanup {
       const lost = await unsaved(row.repo, row.dir);
       if (lost) return keep(lost);
       if (verify === 'local') return keep(null);
-      if (verify === 'pushed' && await this.onRemote(row)) return keep(null);
-      const remotes = (await git(row.repo, 'remote')).split('\n');
-      const target = remotes.includes('upstream') ? 'upstream' : remotes.includes('origin') ? 'origin' : null;
+      if (verify === 'pushed') {
+        if (await this.onRemote(row)) return keep(null);
+        const merged = await this.forgeChange(row).catch(() => null);
+        return keep(merged?.change?.state === 'merged' && merged.change.headSha === row.head ? null : 'Its last commits were not found on any remote');
+      }
+      const { remotes, target, change } = await this.forgeChange(row);
       if (!target) return keep('No forge remote');
-      const remote = await git(row.repo, 'remote', 'get-url', target);
-      const change = await (this.opts.forge ?? branchChange)(row.repo, remote, row.branch);
       if (!change) return keep('Cannot verify a unique forge change');
       row.url = change.url;
       if (change.state !== 'merged') return keep('Pull or merge request is not merged');
       if (change.headSha !== row.head) return keep('Merged change has a different head SHA');
-      if (verify === 'pushed') return keep(null);
       const mergedAt = Date.parse(change.mergedAt ?? '');
       if (!Number.isFinite(mergedAt) || (this.opts.now?.() ?? Date.now()) - mergedAt < CLEANUP_DELAY) return keep('Merged less than three days ago or merge time unknown');
       // Check the live remote, not stale tracking refs. A deleted source branch is safe: the merged forge head proves the commits were pushed.
@@ -329,6 +332,12 @@ export class WorktreeCleanup {
       if ((await git(row.dir, 'rev-parse', 'HEAD')) !== row.head || (await git(row.dir, 'branch', '--show-current')) !== row.branch) return keep('Worktree changed during checks');
       return keep(null);
     } catch { return keep('Safety check failed or forge/remote unreachable'); }
+  }
+  private async forgeChange(row: WorktreeRow) {
+    const remotes = (await git(row.repo, 'remote')).split('\n');
+    const target = remotes.includes('upstream') ? 'upstream' : remotes.includes('origin') ? 'origin' : null;
+    const change = target && row.branch ? await (this.opts.forge ?? branchChange)(row.repo, await git(row.repo, 'remote', 'get-url', target), row.branch) : null;
+    return { remotes, target, change };
   }
   /**
    * Whether a remote holds this commit right now. Tracking refs only say where to look: a branch

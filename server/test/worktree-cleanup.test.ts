@@ -576,7 +576,9 @@ test('ended: a checkout Agent Worlds did not make is left alone', async () => {
 test('ended: an unpushed commit keeps it', async () => {
   const f = await fixture(); f.change({ state: 'open' }); await record(f);
   writeFileSync(join(f.dir, 'file'), 'local'); git(f.dir, 'commit', '-am', 'local');
-  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false); assert.ok(existsSync(f.dir));
+  assert.deepEqual(await f.cleaner.removeEnded(f.dir, [0]), { dir: f.dir, removed: false, reason: 'Its last commits were not found on any remote' });
+  f.offline(); assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.reason, 'Its last commits were not found on any remote');
+  assert.ok(existsSync(f.dir));
 });
 test('ended: a stale tracking ref is no proof; the deleted remote branch keeps it, unless it merged', async () => {
   const f = await fixture(); f.change({ state: 'closed' }); await record(f);
