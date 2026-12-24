@@ -2,7 +2,7 @@ import { reactive, computed, ref, watch, markRaw } from 'vue'
 import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
-import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
+import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, teamRolesOf, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
 
 export interface StoreState {
   worlds: World[]
@@ -127,8 +127,7 @@ export const ghosts = computed(() => state.unmanaged.map(ghostSession))
 const sameList = <T>(a: T[], b: T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 /** Session id -> team role. Live status/token updates keep the same object, so rooms do not repaint. */
 export const teamRoles = computed<Record<string, TeamRole>>((prev) => {
-  const all = Object.values(state.sessions), leaders = new Set(all.map((s) => s.parent).filter(Boolean))
-  const next = Object.fromEntries(all.map((s) => [s.id, leaders.has(s.id) ? (s.parent ? 'Leader + Worker' : 'Leader') : s.parent ? 'Worker' : null])) as Record<string, TeamRole>
+  const all = Object.values(state.sessions), next = teamRolesOf(all)
   const same = prev && Object.keys(prev).length === all.length && all.every((s) => prev[s.id] === next[s.id])
   return same ? prev : next
 })
@@ -233,6 +232,10 @@ export const captureTranscript = (id: string) => api<{ transcript: string | null
 export const uploadFile = (id: string, f: File) => api<{ path: string }>('POST', `${base(id)}/upload?name=${encodeURIComponent(f.name)}`, f)
 /** Quits its agent and closes its terminal; `force` once you said yes to cutting a turn short. */
 export const endSession = (id: string, force = false) => api<unknown>('POST', `${base(id)}/end`, { force })
+/** Leads whose workers are unfolded, in Chats and in the rooms' session lists. */
+export const openTeams = reactive(new Set<string>())
+export const toggleTeam = (id: string) => { if (!openTeams.delete(id)) openTeams.add(id) }
+export const setReportsTo = (id: string, to: string | null) => api<unknown>('POST', `${base(id)}/reports-to`, { reportsTo: to })
 export const renameSession = (id: string, label: string) => api<unknown>('POST', `${base(id)}/label`, { label })
 export const restartSession = (id: string, force = false) => api<unknown>('POST', `${base(id)}/restart`, { force })
 /** Sessions to restart once their turn ends. Kept here, not in the panel, so closing the panel keeps them. */

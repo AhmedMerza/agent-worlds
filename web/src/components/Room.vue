@@ -4,10 +4,12 @@ import type { RoomGroup } from '../types'
 import { drawRoom, hitTest, W, type Hit } from '../canvas'
 import { illustrationReady, officePage, OFFICE_PAGE_SIZE } from '../illustratedRoom'
 import { roomHeight, type Walker } from '../zones'
-import { agentLabel, nameOf, dropTarget, stateLabel, NEEDS_YOU, roomConflicts, UNSORTED, splitGhosts, drawnSessions, ghostChipText, isTouch } from '../logic'
-import { state, select, openSession, ui, moveSession, showToast, steps, teamRoles } from '../store'
+import { agentLabel, nameOf, dropTarget, stateLabel, NEEDS_YOU, roomConflicts, UNSORTED, splitGhosts, drawnSessions, ghostChipText, isTouch, isLead, queue, seatOrder, teamRows, workerName } from '../logic'
+import { state, select, openSession, ui, moveSession, showToast, steps, teamRoles, openTeams } from '../store'
 import { usageText } from '../hq'
 import AgentCard from './AgentCard.vue'
+import LeadMark from './LeadMark.vue'
+import TeamFold from './TeamFold.vue'
 
 const props = defineProps<{ group: RoomGroup; numbers: Record<string, number> }>()
 defineEmits<{ 'new-task': [worldId: string] }>()
@@ -31,20 +33,24 @@ const illustrated = computed(() => ui.worldDesign === 'illustrated')
 const cardId = computed({ get: () => (ui.card && props.group.sessions.some(s => s.id === ui.card) ? ui.card : null), set: (id: string | null) => { ui.card = id } })
 const card = computed(() => (cardId.value ? props.group.sessions.find(s => s.id === cardId.value) ?? null : null))
 watch(illustrated, () => closeCard())
-const scene = computed<RoomGroup>(() => ({ world: props.group.world, sessions: illustrated.value ? officePage(drawn.value.sessions, page.value) : drawn.value.sessions }))
+const scene = computed<RoomGroup>(() => ({ world: props.group.world, sessions: illustrated.value ? officePage(drawn.value.sessions, page.value, teamRoles.value) : drawn.value.sessions }))
 const filtered = computed(() => real.value.filter(s => `${nameOf(s)} ${s.branch ?? ''} ${s.task ?? ''} ${stateLabel(s, state.now)}`.toLowerCase().includes(query.value.trim().toLowerCase())))
 /** A busy room lists its first chips; the rest (and anyone past the room's seats) behind "Show all". */
 const CHIP_CAP = 24
 const allChips = ref(false)
+/** Leads first, each with its workers folded under it (those that need you still show), then everyone else. */
+const teams = computed(() => teamRows(filtered.value, teamRoles.value, openTeams, new Set([...queue(real.value).map(s => s.id), state.selectedId ?? ''])))
+const listed = computed(() => [...teams.value.team.map(t => t.s), ...teams.value.rest])
+const teamOfChip = computed(() => query.value ? {} : Object.fromEntries(teams.value.team.map(t => [t.s.id, t])))
 const chips = computed(() => {
-  if (allChips.value || query.value) return filtered.value
-  const top = filtered.value.slice(0, CHIP_CAP), sel = filtered.value.find(s => s.id === state.selectedId)
+  if (query.value) return filtered.value
+  if (allChips.value) return listed.value
+  const top = listed.value.slice(0, CHIP_CAP), sel = filtered.value.find(s => s.id === state.selectedId)
   return sel && !top.includes(sel) ? [...top, sel] : top // the session you picked stays in view
 })
 watch(pages, n => { page.value = Math.min(page.value, n - 1) })
 watch(() => state.selectedId, id => {
-  const sorted = [...drawn.value.sessions].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
-  const i = sorted.findIndex(s => s.id === id)
+  const i = seatOrder(drawn.value.sessions, teamRoles.value).findIndex(s => s.id === id)
   if (i >= 0) page.value = Math.floor(i / OFFICE_PAGE_SIZE)
 })
 const count = (st: (s: string) => boolean) => real.value.filter((s) => st(s.state)).length
@@ -199,10 +205,13 @@ function onContext(e: MouseEvent) {
     <div class="chips">
       <p v-if="!group.sessions.length" class="meta">No sessions yet.</p>
       <p v-else-if="query && !filtered.length" class="meta">No matching sessions.</p>
-      <button v-for="s in chips" :key="s.id" class="chip" :aria-pressed="state.selectedId === s.id" @click="open(s.id)">
-        <span class="k">{{ numbers[s.id] ?? '' }}</span><span :class="['dot', s.state]" /><span v-if="teamRoles[s.id]" class="tag">{{ teamRoles[s.id] }}</span>{{ nameOf(s) }}<span v-if="agentLabel(s)" class="tag">{{ agentLabel(s) }}</span><span v-if="steps[s.id]" class="st chip-step">{{ steps[s.id] }}</span><span v-if="s.branch" class="st chip-branch">{{ s.branch }}</span> <span class="st">{{ stateLabel(s, state.now) }}</span><span v-if="s.context || s.usage" class="st" title="Context use and tokens this conversation">{{ [s.context ? `${s.context.pct}% ctx` : '', s.usage ? usageText(s.usage) : ''].filter(Boolean).join(' · ') }}</span><span v-if="s.lastPrompt ?? s.task" class="st chip-task" :title="s.lastPrompt ?? s.task ?? undefined">{{ s.lastPrompt ?? s.task }}</span>
+      <template v-for="s in chips" :key="s.id">
+      <button :class="['chip', { 'lead-chip': isLead(teamRoles[s.id]), 'worker-chip': teamOfChip[s.id]?.role === 'Worker' }]" :style="teamOfChip[s.id] ? { '--depth': teamOfChip[s.id].depth } : undefined" :aria-pressed="state.selectedId === s.id" @click="open(s.id)">
+        <span class="k">{{ numbers[s.id] ?? '' }}</span><LeadMark v-if="isLead(teamRoles[s.id])" :role="teamRoles[s.id]" :state="s.state" /><span v-else :class="['dot', s.state]" /><span v-if="teamRoles[s.id]" :class="isLead(teamRoles[s.id]) ? 'lead-role' : 'tag'">{{ teamRoles[s.id] }}</span>{{ teamOfChip[s.id]?.role === 'Worker' ? workerName(s) : nameOf(s) }}<span v-if="agentLabel(s)" class="tag">{{ agentLabel(s) }}</span><span v-if="steps[s.id]" class="st chip-step">{{ steps[s.id] }}</span><span v-if="s.branch" class="st chip-branch">{{ s.branch }}</span> <span class="st">{{ stateLabel(s, state.now) }}</span><span v-if="s.context || s.usage" class="st" title="Context use and tokens this conversation">{{ [s.context ? `${s.context.pct}% ctx` : '', s.usage ? usageText(s.usage) : ''].filter(Boolean).join(' · ') }}</span><span v-if="s.lastPrompt ?? s.task" class="st chip-task" :title="s.lastPrompt ?? s.task ?? undefined">{{ s.lastPrompt ?? s.task }}</span>
       </button>
-      <button v-if="filtered.length > CHIP_CAP && !query" class="chip chip-ghosts" :aria-expanded="allChips" @click="allChips = !allChips">{{ allChips ? 'Show fewer' : `Show all ${filtered.length}` }}</button>
+      <TeamFold v-if="teamOfChip[s.id]?.workers.length" :lead="s" :workers="teamOfChip[s.id].workers" :style="{ '--depth': teamOfChip[s.id].depth }" />
+      </template>
+      <button v-if="listed.length > CHIP_CAP && !query" class="chip chip-ghosts" :aria-expanded="allChips" @click="allChips = !allChips">{{ allChips ? 'Show fewer' : `Show all ${listed.length}` }}</button>
       <button v-if="split.ghosts.length" class="chip chip-ghosts" :aria-expanded="ghostsOpen" @click="ghostsOpen = !ghostsOpen">
         <span class="dot ghost" />{{ ghostChipText(split.ghosts.length) }} <span class="st">{{ ghostsOpen ? 'Hide' : 'Show' }}</span>
       </button>

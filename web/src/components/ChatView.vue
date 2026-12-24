@@ -7,6 +7,7 @@ import { state, selected as s, worldOf, needsYou, sessionConversation, sendInput
 import { renderMarkdown } from '../markdown'
 import CardActions from './CardActions.vue'
 import AskedLead from './AskedLead.vue'
+import ReportsTo from './ReportsTo.vue'
 
 /** The selected session as a conversation, read from its transcript and refetched as it changes. `back`: show a back button (phone). */
 defineProps<{ back?: boolean }>()
@@ -139,6 +140,7 @@ function onKey(e: KeyboardEvent) {
         <span :class="['dot', s.state]" /><b>{{ nameOf(s) }}</b><span v-if="agentLabel(s)" class="tag">{{ agentLabel(s) }}</span> <span class="chat-world">{{ world?.name }} ·</span> {{ stateLabel(s, state.now) }}
         <span v-if="s.branch" class="tag">{{ s.branch }}</span>
         <span v-if="s.context || s.usage" class="chat-world" title="How full its context is, and tokens this conversation (in, out and cache)">· <template v-if="s.context">{{ s.context.pct }}% context</template><template v-if="s.context && s.usage"> · </template><template v-if="s.usage">{{ usageText(s.usage) }}</template></span>
+        <ReportsTo :key="s.id" :s="s" compact />
         <button v-if="!s.ghost && changes" class="hdr-btn chat-term" :title="`Files changed since this session started`" :aria-label="`Changes: ${changes.files} files, ${changes.unseen} not viewed`" @click="ui.changes = s.id">Changes · {{ changes.files }}<span v-if="changes.unseen" class="ch-dot" aria-hidden="true" /></button>
         <button v-if="!s.ghost" class="hdr-btn chat-term" @click="focusTerminal()">Terminal</button>
       </template>

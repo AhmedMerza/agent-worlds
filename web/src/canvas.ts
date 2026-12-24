@@ -1,6 +1,6 @@
 import type { RoomGroup, Session, SessionState } from './types'
 import { illustratedRoom } from './illustratedRoom'
-import { tiredLevel, waitMinutes, ctxColor, roomConflicts, nameOf } from './logic'
+import { leadsFirst, tiredLevel, waitMinutes, ctxColor, roomConflicts, nameOf } from './logic'
 import { ROOM_W, ROOM_H, WALK_MS, assignZones, zoneBounds, countZones, slotPos, slotWidth, capacity, retarget, doorWalker, walkPos, pauseWalker, type Zone, type Walker } from './zones'
 
 export const W = ROOM_W
@@ -187,6 +187,15 @@ function pill(ctx: Ctx, text: string, x: number, y: number, maxW: number, fg = I
   ctx.fillStyle = 'rgba(10,13,18,.8)'; rr(ctx, x - w / 2, y - h / 2, w, h, h / 2); ctx.fill()
   ctx.fillStyle = fg; ctx.fillText(t, x, y + 0.3)
 }
+/** The badge on top of a lead's name tag: a crown for the top lead, a star for the others. Cream, never amber: amber means it needs you. */
+export function crown(ctx: Ctx, x: number, y: number, k: number, top: boolean) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k)
+  ctx.fillStyle = '#ece6d9'; ctx.strokeStyle = '#0a0d12'; ctx.lineWidth = 1; ctx.lineJoin = 'round'
+  ctx.beginPath()
+  if (top) for (const [px, py] of [[-6, 0], [-7, -7], [-3.2, -4], [0, -9], [3.2, -4], [7, -7], [6, 0]]) ctx.lineTo(px, py)
+  else for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, r = i % 2 ? 2.3 : 5; ctx.lineTo(Math.cos(a) * r, -3.5 + Math.sin(a) * r) }
+  ctx.closePath(); ctx.stroke(); ctx.fill(); ctx.restore()
+}
 /** Project and branch (or its run step) on two lines; `full` (hovered or selected) never truncates and draws on top. */
 function nameTag(ctx: Ctx, s: Session, step: string | undefined, role: string | null | undefined, x: number, y: number, maxW: number, full: boolean) {
   ctx.save(); ctx.translate(x, y); ctx.scale(ts, ts) // never smaller than ~10 CSS px, whatever the screen
@@ -194,10 +203,12 @@ function nameTag(ctx: Ctx, s: Session, step: string | undefined, role: string | 
   font(ctx, 7); const name = fit(ctx, nameOf(s), lim), nw = ctx.measureText(name).width
   font(ctx, 6); const sub = [role, step ?? s.branch].filter(Boolean).join(' · '), branch = sub ? fit(ctx, sub, lim) : '', bw = branch ? ctx.measureText(branch).width : 0
   const w = Math.max(nw, bw) + 8, h = branch ? 17 : 11
-  ctx.fillStyle = full ? 'rgba(10,13,18,.94)' : 'rgba(10,13,18,.8)'; rr(ctx, -w / 2, -5.5, w, h, 5.5); ctx.fill()
+  const top = role === 'Top lead', lead = !!role && role !== 'Worker'
+  ctx.fillStyle = top ? INK : full ? 'rgba(10,13,18,.94)' : 'rgba(10,13,18,.8)'; rr(ctx, -w / 2, -5.5, w, h, 5.5); ctx.fill()
+  if (lead && !top) { ctx.strokeStyle = INK; ctx.lineWidth = 0.9; ctx.stroke() }
   if (full) { ctx.strokeStyle = 'rgba(236,230,217,.35)'; ctx.lineWidth = 0.6; ctx.stroke() }
-  font(ctx, 7); ctx.fillStyle = INK; ctx.fillText(name, 0, 0.3)
-  if (branch) { font(ctx, 6); ctx.fillStyle = step ? '#d9a441' : '#9aa2b0'; ctx.fillText(branch, 0, 6.8) }
+  font(ctx, 7); ctx.fillStyle = top ? DARK_INK : INK; ctx.fillText(name, 0, 0.3)
+  if (branch) { font(ctx, 6); ctx.fillStyle = top ? DARK_INK : step ? '#d9a441' : '#9aa2b0'; ctx.fillText(branch, 0, 6.8) }
   ctx.restore()
 }
 function badge(ctx: Ctx, text: string, x: number, y: number, bg: string) {
@@ -241,6 +252,7 @@ function drawDesk(ctx: Ctx, x: number, y: number, w: number, s: Session, l: Look
   ctx.fillStyle = '#4a515f'; ctx.fillRect(x - 10, y - 15, 20, 1)
   ctx.fillStyle = l.shirt; ell(ctx, x, y - 8, 1.8, 1.8); ctx.fill()
   ctx.fillStyle = '#2c313b'; rr(ctx, x - 12, y - 2, 24, 2, 1); ctx.fill()
+  if (f.roles[s.id] && f.roles[s.id] !== 'Worker') f.ui.push(() => crown(ctx, x, y - 34, f.roles[s.id] === 'Top lead' ? 1.2 : 0.9, f.roles[s.id] === 'Top lead'))
   f.lights.push([x, y - 20, 30, STATE_COLOR.working, s.busy ? 0.12 : 0.28])
   f.ui.push(() => {
     if (f.focus !== s.id) { // the focused one gets a full tag on top instead
@@ -416,6 +428,7 @@ export function drawRoom(ctx: CanvasRenderingContext2D, o: DrawOpts): Hit[] {
   ts = Math.min(1.6, Math.max(1, 10 / (7 * o.k / (globalThis.devicePixelRatio || 1))))
   ctx.clearRect(0, 0, W, o.h)
   const zones = assignZones(o.group.sessions, o.arrivals)
+  if (o.roles) for (const list of Object.values(zones)) list.sort(leadsFirst(o.roles)) // a full zone hides its last ones: never a lead
   const f: Frame = { tt: o.reduced ? 0 : o.t, steps: o.steps ?? {}, roles: o.roles ?? {}, zx: zoneBounds(countZones(zones)), focus: o.hoverId ?? o.selectedId, top: [], ui: [], lights: [] }
   drawScenery(ctx, o.group.world.color, o.h, f)
 

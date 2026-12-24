@@ -9,6 +9,7 @@ import { state, selected, terminalOf, worldOf, termFocusTick, requestCatchup, ne
 import { copyText, osc52Text } from '../clipboard'
 import QuestionOptions from './QuestionOptions.vue'
 import AskedLead from './AskedLead.vue'
+import ReportsTo from './ReportsTo.vue'
 import type { Turn } from '../types'
 
 const s = computed(() => selected.value)
@@ -235,6 +236,7 @@ watch(termFocusTick, async () => {
         <button v-if="hasTmux && !historyOpen && link === 'live'" class="hdr-btn term-scroll" :title="`Jump to ${agentName(s)}'s latest output (Ctrl+End)`" @click="jumpToLatest">Jump to latest</button>
         <button v-if="hasTmux && !historyOpen && link === 'live' && (s?.agent ?? 'claude') === 'claude'" :class="['hdr-btn', 'term-scroll', { danger: restartArmed }]" title="Screen looks wrecked? Quit this Claude and resume the same conversation in a fresh one" @click="restart">{{ !restartArmed ? 'Restart' : s?.state === 'working' ? 'Restart now (stops the turn)' : 'Restart now' }}</button>
         <button v-if="!s.ghost && renaming === null" class="hdr-btn term-scroll" title="Give this session a name for its name tag" @click="startRename">Rename</button>
+        <ReportsTo v-if="s" :key="s.id" :s="s" compact />
         <button v-if="hasTmux" :class="['hdr-btn', 'term-scroll', { danger: endArmed }]" :title="`Quit ${agentName(s)} and close this terminal`" @click="end">{{ endLabel }}</button>
         <span v-if="hasTmux && !termFocused && !touch" class="term-paused idle">Press <kbd>T</kbd> or click to type here</span>
         <span v-if="hasTmux" class="term-state" :style="termFocused ? 'margin-left:12px' : ''">{{ link === 'live' ? 'Live terminal' : link === 'connecting' ? 'Connecting…' : 'Reconnecting…' }}</span>
