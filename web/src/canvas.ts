@@ -240,6 +240,11 @@ function tag(f: Frame, ctx: Ctx, s: Session, x: number, y: number, maxW: number)
   else f.ui.push(() => nameTag(ctx, s, f.steps[s.id], f.roles[s.id], x, y, maxW, false))
 }
 
+function leadBadge(f: Frame, ctx: Ctx, s: Session, x: number, y: number) {
+  const top = f.roles[s.id] === 'Top lead'
+  if (f.roles[s.id] && f.roles[s.id] !== 'Worker') f.ui.push(() => crown(ctx, x, y, top ? 1.2 : 0.9, top))
+}
+
 interface Frame { tt: number; steps: Record<string, string>; roles: Record<string, string | null>; zx: ReturnType<typeof zoneBounds>; focus: string | null; top: (() => void)[]; ui: (() => void)[]; lights: [number, number, number, string, number][] }
 
 function drawDesk(ctx: Ctx, x: number, y: number, w: number, s: Session, l: Look, f: Frame) {
@@ -252,7 +257,7 @@ function drawDesk(ctx: Ctx, x: number, y: number, w: number, s: Session, l: Look
   ctx.fillStyle = '#4a515f'; ctx.fillRect(x - 10, y - 15, 20, 1)
   ctx.fillStyle = l.shirt; ell(ctx, x, y - 8, 1.8, 1.8); ctx.fill()
   ctx.fillStyle = '#2c313b'; rr(ctx, x - 12, y - 2, 24, 2, 1); ctx.fill()
-  if (f.roles[s.id] && f.roles[s.id] !== 'Worker') f.ui.push(() => crown(ctx, x, y - 34, f.roles[s.id] === 'Top lead' ? 1.2 : 0.9, f.roles[s.id] === 'Top lead'))
+  leadBadge(f, ctx, s, x, y - 34)
   f.lights.push([x, y - 20, 30, STATE_COLOR.working, s.busy ? 0.12 : 0.28])
   f.ui.push(() => {
     if (f.focus !== s.id) { // the focused one gets a full tag on top instead
@@ -312,6 +317,7 @@ function drawStation(ctx: Ctx, s: Session, zone: Zone, x: number, top: number, d
       font(ctx, 7, 'left'); ctx.fillText('z', x + 9, head - 1 - z)
       font(ctx, 9, 'left'); ctx.fillText('z', x + 13, head - 7 - z)
     })
+    leadBadge(f, ctx, s, x, head - 1)
     tag(f, ctx, s, x, top + 44, slotWidth('lounge', n, f.zx) - 2)
   } else {
     const m = waitMinutes(s, o.now), tired = tiredLevel(m)
@@ -325,6 +331,7 @@ function drawStation(ctx: Ctx, s: Session, zone: Zone, x: number, top: number, d
       bubble(ctx, x, head - 2, glyph, STATE_COLOR[s.state])
       pill(ctx, `${m}m`, x + 15, head - 8, 40, m >= 20 ? STATE_COLOR.error : m >= 10 ? STATE_COLOR.waiting : INK, 6.5)
     })
+    leadBadge(f, ctx, s, x - 15, head) // beside the bubble
     tag(f, ctx, s, x, top + 46, slotWidth('help', n, f.zx) - 2)
     if (s.state === 'error') {
       f.lights.push([x, top + 18, 24, STATE_COLOR.error, 0.14])

@@ -144,7 +144,7 @@ export const steps = computed<Record<string, string>>((prev) => {
   const next = stepTags(Object.values(state.runs), sessionList.value)
   return prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next
 })
-export const screenSessions = computed(() => screenOrder(groups.value))
+export const screenSessions = computed(() => screenOrder(groups.value, teamRoles.value, openTeams))
 export const needsYou = computed(() => queue(sessionList.value))
 /** Runs held for you: at a checkpoint, a step that stopped without handing off, or one that failed to start. */
 export const runsNeedingYou = computed(() => Object.values(state.runs).filter((r) => r.status === 'waiting' || r.status === 'failed').sort((a, b) => a.startedAt - b.startedAt))

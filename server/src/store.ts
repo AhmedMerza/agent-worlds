@@ -362,21 +362,26 @@ export class Store {
     if (s && !s.led) { s.led = true; this.push(s); }
   }
 
+  /** Whether `x` is `id`, or reports to it at any distance. */
+  private isUnder(x: string | null, id: string): boolean {
+    for (const seen = new Set<string>(); x && !seen.has(x); x = this.sessions.get(x)?.reportsTo ?? this.deps.reports?.get(x) ?? null) {
+      if (x === id) return true;
+      seen.add(x);
+    }
+    return false;
+  }
+
   /** Puts a session under a lead, for the way teams are shown (null: under nobody). It changes nothing else about either. */
   setReportsTo(id: string, to: unknown): [number, string] | null {
     const s = this.sessions.get(id);
     if (!s) return [404, 'no such session'];
     if (to !== null && typeof to !== 'string') return [400, 'reportsTo must be a session id or null'];
-    if (s.parent) return [400, 'a worker already belongs to the lead that started it'];
     if (to !== null) {
+      if (s.parent) return [400, 'a worker already belongs to the lead that started it'];
       const lead = this.sessions.get(to);
       if (!lead) return [404, 'that lead is not running'];
       if (lead.parent) return [400, 'a worker cannot have leads under it'];
-      const seen = new Set<string>();
-      for (let x: string | null = to; x && !seen.has(x); x = this.sessions.get(x)?.reportsTo ?? this.deps.reports?.get(x) ?? null) {
-        if (x === id) return [400, 'that lead already reports to this one'];
-        seen.add(x);
-      }
+      if (this.isUnder(to, id)) return [400, 'that lead already reports to this one'];
     }
     if (!this.deps.reports) return [500, 'cannot save who it reports to'];
     this.deps.reports.set(id, to);
@@ -446,7 +451,7 @@ export class Store {
       // A started worker, or a new conversation in a worker's pane (/clear), stays on its lead's team
       parent: this.deps.parents?.get(id) ?? prior?.parent ?? null,
       led: !!this.deps.leads?.get(id) || !!prior?.led,
-      reportsTo: this.deps.reports?.get(id) ?? prior?.reportsTo ?? null,
+      reportsTo: [this.deps.reports?.get(id), prior?.reportsTo].find((x) => x && x !== prior?.id && x !== id) ?? null,
       ...(prior?.setup ? { setup: prior.setup } : {}),
       state: 'idle', waitingSince: null, task: null, lastPrompt: null, now: 'Started',
       log: [], helpers: [], card: null, busy: null, busyEnd: null, ask: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
@@ -465,9 +470,11 @@ export class Store {
     if (prior) {
       // A lead that /clears (or was still a 'starting' card) keeps its workers, its place and the leads under it
       if (s.led) this.deps.leads?.set(id, '1');
-      if (s.reportsTo) this.deps.reports?.set(id, s.reportsTo);
       for (const x of this.sessions.values()) if (x.reportsTo === prior.id) { x.reportsTo = id; this.push(x); }
       this.deps.reports?.replaceValue(prior.id, id);
+      // /resume in a lead's pane can bring back one that was under it, or a worker: no circles, and a worker has only its lead
+      if (s.parent || this.isUnder(s.reportsTo, id)) s.reportsTo = null;
+      if (s.reportsTo !== (this.deps.reports?.get(id) ?? null)) this.deps.reports?.set(id, s.reportsTo);
       for (const x of this.sessions.values()) if (x.parent === prior.id) { x.parent = id; this.push(x); }
       this.deps.parents?.replaceValue(prior.id, id);
       this.deps.onRenamed?.(prior.id, id);

@@ -39,7 +39,7 @@ describe('applyMessage', () => {
     applyMessage(state, { type: 'session', session: mk('worker', { parent: 'lead', state: 'idle' }) })
     expect(teamRoles.value).toBe(roles)
     applyMessage(state, { type: 'session', session: mk('helper', { parent: 'worker' }) })
-    expect(teamRoles.value).toEqual({ lead: 'Lead', worker: 'Sub-lead', helper: 'Worker' })
+    expect(teamRoles.value).toEqual({ lead: 'Top lead', worker: 'Sub-lead', helper: 'Worker' })
     applyMessage(state, { type: 'snapshot', worlds, sessions: [] })
   })
   it('snapshot replaces everything and selects the oldest needing you', () => {

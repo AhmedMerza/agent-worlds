@@ -47,7 +47,9 @@ type Member = { id: string; parent?: string | null; led?: boolean; reportsTo?: s
 export const isLead = (r: TeamRole | undefined): boolean => !!r && r !== 'Worker'
 /** Session id -> its place in its team. A lead stays one when its workers are done; a top lead has other leads under it. */
 export function teamRolesOf(all: Member[]): Record<string, TeamRole> {
-  const starters = new Set(all.map((s) => s.parent)), tops = new Set(all.map((s) => s.reportsTo))
+  const starters = new Set(all.map((s) => s.parent))
+  // A worker that started its own workers is a lead too, under the one that started it
+  const tops = new Set(all.map((s) => s.reportsTo ?? (s.led || starters.has(s.id) ? s.parent : null)))
   return Object.fromEntries(all.map((s): [string, TeamRole] => {
     const leads = !!s.led || starters.has(s.id) || tops.has(s.id)
     return [s.id, s.reportsTo || (leads && s.parent) ? 'Sub-lead' : s.parent ? 'Worker' : tops.has(s.id) ? 'Top lead' : leads ? 'Lead' : null]
@@ -152,8 +154,11 @@ export function groupSessions(worlds: World[], sessions: Session[]): RoomGroup[]
   return groups
 }
 
-/** On-screen order used for the 1-9 keys. Ghosts (other Claude sessions) never get a number. */
-export const screenOrder = (groups: RoomGroup[]): Session[] => groups.flatMap((g) => g.sessions.filter((s) => !s.ghost))
+/** On-screen order used for the 1-9 keys. Ghosts (other Claude sessions) and folded workers never get a number, so numbers stay put when a folded one shows up because it needs you. */
+export const screenOrder = (groups: RoomGroup[], roles: Record<string, TeamRole> = {}, open: Set<string> = new Set()): Session[] => groups.flatMap((g) => {
+  const t = teamRows(g.sessions.filter((s) => !s.ghost), roles, open, new Set())
+  return [...t.team.map((r) => r.s), ...t.rest]
+})
 
 /** Next session in the queue after `currentId`, wrapping; null when the queue is empty.
  *  When the app picked the current selection by itself, the first Space takes the head of the queue instead of skipping it. */
