@@ -321,6 +321,12 @@ test("a worker's next question is told too, and a helper's permission prompt lea
     s.pending.push({ requestId: 'r', kind: 'permission' } as any); s.state = 'waiting'; // a background helper asks to run something
     await hk({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'needs permission' }, 'next-worker', pane);
     assert.equal(s.card?.kind, 'asking');
+    // Compacting ends while that request is open: it still waits for you.
+    s.state = 'working';
+    await hk({ hook_event_name: 'PreCompact', trigger: 'auto' }, 'next-worker', pane);
+    s.state = 'waiting';
+    await hk({ hook_event_name: 'PostCompact', trigger: 'auto' }, 'next-worker', pane);
+    assert.equal(s.state, 'waiting');
     s.pending.length = 0; s.state = 'working';
     s.ask!.at -= 10 * 60_000;
     await server.deliverMail();

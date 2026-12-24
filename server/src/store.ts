@@ -687,7 +687,10 @@ export class Store {
         if (s.busy?.kind !== 'compact') break;
         s.busy = null; s.now = 'Compacted';
         // /compact by hand returns to the prompt; an automatic one carries on with the turn, or goes back to how it sat idle
-        if (s.resting) { Object.assign(s, s.resting); s.resting = null; break; }
+        if (s.resting) { // a request that arrived meanwhile still waits for you
+          Object.assign(s, s.resting, s.pending.length ? { state: 'waiting', waitingSince: s.waitingSince ?? this.now() } : {});
+          s.resting = null; break;
+        }
         if (p.trigger === 'manual') this.afterPending(s, 'idle');
         break;
       case 'StopFailure': {
@@ -774,7 +777,7 @@ export class Store {
       this.settle(s!, p!, hookOut(decision));
       this.log(s!, scope === 'once' ? 'Allowed' : `Always allowed (${scope}): ${rule}`);
     }
-    this.afterPending(s!, 'working');
+    this.afterPending(s!, this.ended(s!) ?? 'working');
     this.push(s!);
     return null;
   }
@@ -794,7 +797,7 @@ export class Store {
     }
     this.settle(s!, p!, hookOut({ behavior: 'allow', updatedInput: { ...p!.input, answers: clean } }));
     this.log(s!, 'Answered a question');
-    this.afterPending(s!, 'working');
+    this.afterPending(s!, this.ended(s!) ?? 'working');
     this.push(s!);
     return null;
   }
@@ -827,6 +830,13 @@ export class Store {
     if (s.parent && this.sessions.has(s.parent)) this.askLead(s);
     else this.askUser(s);
     return true;
+  }
+
+  /** When its question was really asked, for one read back from its log after a restart: its lead gets no second 10 minutes. */
+  askedAt(s: Session, at: number) {
+    if (!s.ask || s.card?.kind !== 'asking' || !(at < s.ask.at)) return;
+    s.ask.at = at;
+    if (s.busy?.kind === 'lead') s.busy.since = at; else s.waitingSince = at;
   }
 
   /** A worker's question is its lead's to answer: it waits at its desk, not under Needs you. */

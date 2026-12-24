@@ -40,8 +40,8 @@ export const nameOf = (s: { label?: string | null; repoName: string; task?: stri
 export const teamOf = (s: { parent?: string | null }, sessions: Record<string, { label?: string | null; repoName: string; task?: string | null }>): string | null =>
   s.parent ? `team of ${sessions[s.parent] ? nameOf(sessions[s.parent]) : 'a lead that ended'}` : null
 /** A worker's question to its lead, for the line that says it is not yours; null when it has none. */
-export const leadAsk = (s: Session, sessions: Record<string, Session>, now: number): { lead: string; question: string; min: number } | null =>
-  s.busy?.kind === 'lead' ? { lead: s.parent && sessions[s.parent] ? nameOf(sessions[s.parent]) : 'its lead', question: s.card?.kind === 'asking' ? s.card.summary : '', min: Math.max(0, Math.floor((now - s.busy.since) / 60000)) } : null
+export const leadAsk = (s: Session, sessions: Record<string, Session>, now: number): { lead: string | null; question: string; min: number } | null =>
+  s.busy?.kind === 'lead' ? { lead: s.parent && sessions[s.parent] ? nameOf(sessions[s.parent]) : null, question: s.card?.kind === 'asking' ? s.card.summary : '', min: Math.max(0, Math.floor((now - s.busy.since) / 60000)) } : null
 export type TeamRole = 'Leader' | 'Worker' | 'Leader + Worker' | null
 export const roleOf = (s: { id: string; parent?: string | null }, sessions: Record<string, { parent?: string | null }>): TeamRole => {
   const leads = Object.values(sessions).some(c => c.parent === s.id)

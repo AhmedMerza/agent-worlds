@@ -468,6 +468,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     // A worker whose task ended before the restart: done (retired by the next tick) or waiting on its question.
     if (s.parent && ended !== null && s.state !== 'working' && store.endTurn(s, ended)) completedWorkers.set(s.id, { session: s, result: ended, adopted: true });
+    if (s.ask && log) await stat(log).then((f) => store.askedAt(s, f.mtimeMs), () => {}); // the log's last write is its question
     store.push(s);
   }
   // Setup runs in the terminal, independently of this server. Read its small status files after a restart too.
