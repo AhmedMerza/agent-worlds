@@ -60,6 +60,8 @@ type Opts = {
   spawnIdMs?: number;
   /** Closes a tmux pane (End session); tests stub it. */
   endPane?: typeof sys.endPane;
+  /** Waits before each try at an ended session's worktree, while its agent quits; tests shorten them. */
+  endedWaits?: number[];
   /** Lists live tmux panes (the sweep); tests stub it. */
   tmuxPanes?: typeof sys.tmuxPanes;
   /** Types into a tmux pane (the mail notice); tests stub it. */
@@ -1873,6 +1875,21 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     for (const [id, restoring] of resuming) if (restoring === terminal) { recovery.delete(id); resuming.delete(id); parents.set(id, null); }
     pushRecoverable();
   }
+  /** An ended session's worktree goes with it when nothing in it would be lost; a toast says which. Not after a crash, restart or /exit. */
+  const cleaningEnded = new Set<string>();
+  async function cleanEnded(cwd: string) {
+    if (closing || cleaningEnded.has(cwd)) return;
+    // Another conversation there is still offered for Resume.
+    if (recovery.list().some((r) => r.cwd === cwd || r.cwd.startsWith(cwd + '/'))) return;
+    cleaningEnded.add(cwd);
+    try {
+      const r = await cleanup.removeEnded(cwd, opts.endedWaits);
+      if (!r || closing) return;
+      if (!r.removed) console.warn('[agent-worlds] kept ended worktree', r.dir, r.reason);
+      broadcast({ type: 'toast', text: r.removed ? `Deleted the worktree ${basename(r.dir)}: nothing in it was unsaved.` : `Kept the worktree ${basename(r.dir)}: ${r.reason}.` });
+    } catch (e) { console.error('[agent-worlds] worktree cleanup failed', e); }
+    finally { cleaningEnded.delete(cwd); }
+  }
   /** Quits a session's agent and closes its terminal; its card goes. Null when done, else why not. */
   async function endSession(s: Session, discardUnreadResults = false): Promise<string | null> {
     if (ending.has(s.id)) return 'it is already ending';
@@ -1892,6 +1909,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       mailbox.forget(s.id); if (mailboxed.delete(s.id)) saveMailboxed();
       forgetRecovery(s);
       if (store.sessions.get(s.id) === s) store.remove(s);
+      void cleanEnded(s.cwd);
       return null;
     } finally {
       ending.delete(s.id);

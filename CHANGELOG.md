@@ -5,6 +5,9 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-24
+- **Ending a session deletes its worktree** when everything in it is pushed or merged; otherwise it is kept, and a toast says why. Before, worktrees stayed until three days after a merge.
+- **The hourly worktree cleanup works.** It never removed anything on a real machine: it kept every folder because it may not read other users' processes. Those no longer count, nor do ignored files that can be remade or a `.env` copied unchanged from the main checkout. It also looks at the processes once per sweep instead of once per folder.
+- New worktrees of big repos start about three times faster (34,000 files: 12 s to 4 s), written by 8 git workers instead of one.
 - **A worker's question goes to its lead, not to you.** A worker started by a lead that ended its turn on a question stood at the Help desk and under Needs you, though its lead had already been sent the question. It now stays at its desk as "Waiting for its lead", with no alert. It comes to you when the lead has ended, can't be told, or has not answered for 10 minutes. Permission requests still come to you at once, and `aw_agents` still shows the worker as waiting.
 
 ## 2026-12-12

@@ -64,8 +64,9 @@ for (const [name, mutate] of keeps) test(`keeps ${name} with real git`, async ()
   const result = await f.cleaner.remove(f.dir);
   assert.equal(result.removed, false, result.reason ?? name);
   assert.ok(result.reason);
-  if (['dirty tracked file', 'untracked file', 'ignored file', 'run or handoff data'].includes(name)) assert.equal(result.reason, 'Uncommitted, untracked or ignored files');
-  if (name === 'tracked run data') assert.equal(result.reason, 'Run or handoff data in .aw/');
+  if (['dirty tracked file', 'untracked file'].includes(name)) assert.equal(result.reason, 'Uncommitted or untracked files');
+  if (name === 'ignored file') assert.equal(result.reason, 'Ignored files that may not be rebuildable: ignored');
+  if (['run or handoff data', 'tracked run data'].includes(name)) assert.equal(result.reason, 'Run or handoff data in .aw/');
   if (name === 'live managed session or run' || name === 'live process cwd') assert.equal(result.reason, 'In use by a session, run or process');
   if (name === 'assume-unchanged tracked file' || name === 'skip-worktree tracked file') assert.equal(result.reason, 'Tracked files hide changes from Git status');
   if (name === 'process scan unavailable') assert.equal(result.reason, 'Cannot verify running processes');
@@ -228,7 +229,8 @@ test('P1 process: open file outside cwd keeps real Git worktree', async () => {
 for (const source of ['maps', 'exe', 'root', 'unreadable'] as const) test(`P1 process: ${source} keeps real Git worktree`, async () => {
   const f = await fixture(), pid = join(f.proc, '123'); mkdirSync(pid); mkdirSync(join(pid, 'fd'));
   for (const link of ['cwd', 'exe', 'root']) symlinkSync(source === link ? join(f.dir, 'file') : f.root, join(pid, link));
-  if (source !== 'unreadable') writeFileSync(join(pid, 'maps'), source === 'maps' ? `1000-2000 r--p 00000000 00:00 1 ${join(f.dir, 'file')}\n` : '');
+  if (source === 'unreadable') mkdirSync(join(pid, 'maps')); // a read error that is not a refusal
+  else writeFileSync(join(pid, 'maps'), source === 'maps' ? `1000-2000 r--p 00000000 00:00 1 ${join(f.dir, 'file')}\n` : '');
   assert.equal(await processUse(f.dir, f.proc), source === 'unreadable' ? null : true);
   assert.equal((await f.cleaner.remove(f.dir)).removed, false);
   assert.ok(existsSync(f.dir));
@@ -516,4 +518,117 @@ test('P1 crash journal: occupied original path retains quarantine and persists v
   assert.deepEqual(await fresh.sweep(), []);
   assert.ok((await fresh.list()).some((r) => r.dir === pending.dir && r.reason?.includes('occupied')));
   assert.equal((await fresh.remove(pending.dir, true)).removed, false);
+});
+
+test('the real /proc, with other users\' processes in it, can prove a folder idle', async () => {
+  // The first version answered "unknown" for every folder on every real machine: root's processes are never readable.
+  const f = await fixture();
+  assert.equal(await processUse(f.dir), false);
+});
+test('a process that refuses to be read blocks only a folder its command line names', { skip: process.getuid?.() === 0 }, async () => {
+  const f = await fixture(), pid = join(f.proc, '123'); mkdirSync(pid);
+  writeFileSync(join(pid, 'maps'), ''); chmodSync(join(pid, 'maps'), 0);
+  assert.equal(await processUse(f.dir, f.proc), false);
+  writeFileSync(join(pid, 'cmdline'), `server\0${join(f.dir, 'file')}\0`);
+  assert.equal(await processUse(f.dir, f.proc), true);
+});
+test('a process that ended mid-scan, or a zombie without links, is not unknown', async () => {
+  const f = await fixture(); mkdirSync(join(f.proc, '123'));
+  assert.equal(await processUse(f.dir, f.proc), false);
+});
+
+const ignore = (f: Awaited<ReturnType<typeof fixture>>) => writeFileSync(join(f.repo, '.git', 'info', 'exclude'), 'vendor\nbuild\nnode_modules\n.env\n*.g.dart\nsecrets/\nlocal.properties\n');
+test('ignored files that an install or build remakes, and an unchanged copied .env, do not keep a merged checkout', async () => {
+  const f = await fixture(); ignore(f);
+  for (const d of ['vendor', 'app/build']) { mkdirSync(join(f.dir, d), { recursive: true }); writeFileSync(join(f.dir, d, 'made'), 'x'); }
+  writeFileSync(join(f.dir, 'db.g.dart'), 'x'); writeFileSync(join(f.dir, 'local.properties'), 'sdk.dir=/sdk\nflutter.sdk=/flutter\n');
+  mkdirSync(join(f.repo, 'node_modules')); writeFileSync(join(f.repo, 'node_modules', 'dep'), 'x'); symlinkSync(join(f.repo, 'node_modules'), join(f.dir, 'node_modules'));
+  for (const d of [f.repo, f.dir]) writeFileSync(join(d, '.env'), 'KEY=1');
+  assert.deepEqual(await f.cleaner.remove(f.dir), { removed: true, reason: null });
+  assert.ok(existsSync(join(f.repo, 'node_modules', 'dep')), 'a linked folder in the main checkout survives');
+  assert.ok(existsSync(join(f.repo, '.env')));
+});
+for (const [name, make, kept] of [
+  ['an edited .env', (f) => { writeFileSync(join(f.repo, '.env'), 'KEY=1'); writeFileSync(join(f.dir, '.env'), 'KEY=2'); }, '.env'],
+  ['a .env the main checkout lacks', (f) => { writeFileSync(join(f.dir, '.env'), 'KEY=2'); }, '.env'],
+  ['a local.properties with a key in it', (f) => { writeFileSync(join(f.dir, 'local.properties'), 'sdk.dir=/sdk\nMAPS_KEY=1\n'); }, 'local.properties'],
+  ['a file (not a folder) called build', (f) => { writeFileSync(join(f.dir, 'build'), 'notes'); }, 'build'],
+  ['an unknown ignored folder', (f) => { mkdirSync(join(f.dir, 'secrets')); writeFileSync(join(f.dir, 'secrets', 'key'), 'x'); }, 'secrets/'],
+] as [string, (f: Awaited<ReturnType<typeof fixture>>) => void, string][]) test(`keeps ${name}, merged or ended`, async () => {
+  const f = await fixture(); ignore(f); make(f); await record(f);
+  const reason = `Ignored files that may not be rebuildable: ${kept}`;
+  assert.deepEqual(await f.cleaner.remove(f.dir), { removed: false, reason });
+  assert.deepEqual(await f.cleaner.removeEnded(f.dir, [0]), { dir: f.dir, removed: false, reason });
+  assert.ok(existsSync(join(f.dir, kept)));
+});
+
+// An ended session: no merge needed, but the remote must hold the commits now.
+const record = (f: Awaited<ReturnType<typeof fixture>>) => recordWorktree(f.home, { session: 'ended', repo: f.repo, dir: f.dir, branch: f.branch, baseSha: git(f.repo, 'rev-parse', 'main'), createdAt: f.now });
+test('ended: a pushed, unmerged checkout goes, from a subfolder too; the remote branch stays', async () => {
+  const f = await fixture(); f.change({ state: 'open' }); await record(f);
+  assert.deepEqual(await f.cleaner.removeEnded(join(f.dir, 'sub'), [0]), { dir: f.dir, removed: true, reason: null });
+  assert.equal(existsSync(f.dir), false); assert.equal(git(f.repo, 'branch', '--list', f.branch), '');
+  assert.match(git(f.repo, 'ls-remote', '--heads', 'origin', f.branch), new RegExp(f.head));
+});
+test('ended: a checkout Agent Worlds did not make is left alone', async () => {
+  const f = await fixture(); assert.equal(await f.cleaner.removeEnded(f.dir, [0]), null); assert.ok(existsSync(f.dir));
+});
+test('ended: an unpushed commit keeps it', async () => {
+  const f = await fixture(); f.change({ state: 'open' }); await record(f);
+  writeFileSync(join(f.dir, 'file'), 'local'); git(f.dir, 'commit', '-am', 'local');
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false); assert.ok(existsSync(f.dir));
+});
+test('ended: a stale tracking ref is no proof; the deleted remote branch keeps it, unless it merged', async () => {
+  const f = await fixture(); f.change({ state: 'closed' }); await record(f);
+  git(f.remote, 'update-ref', '-d', `refs/heads/${f.branch}`);
+  assert.match(git(f.repo, 'rev-parse', `refs/remotes/origin/${f.branch}`), /^[a-f0-9]{40}$/);
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false); assert.ok(existsSync(f.dir));
+  f.change({ state: 'merged', mergedAt: new Date(f.now).toISOString() }); // merged a moment ago: no three-day wait
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, true);
+});
+test('ended: no commits of its own, on a default branch that moved on since the last fetch', async () => {
+  const f = await fixture(); f.offline(); await record(f);
+  git(f.dir, 'reset', '--hard', 'main'); git(f.repo, 'push', 'origin', '--delete', f.branch);
+  const other = join(f.root, 'other'); git(f.root, 'clone', '-q', '-b', 'main', f.remote, other);
+  git(other, '-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '--allow-empty', '-m', 'later'); git(other, 'push', '-q', 'origin', 'main');
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, true);
+});
+test('ended: a branch the agent switched to is kept, its checkout goes', async () => {
+  const f = await fixture(); await record(f);
+  git(f.dir, 'switch', '-c', 'dev'); git(f.dir, 'push', '-u', 'origin', 'dev');
+  const r = (await f.cleaner.removeEnded(f.dir, [0]))!;
+  assert.equal(r.removed, true); assert.match(r.reason!, /local branch dev kept/);
+  assert.equal(git(f.repo, 'rev-parse', 'refs/heads/dev'), f.head); assert.equal(existsSync(f.dir), false);
+});
+test('ended: waits for the agent to quit, and keeps the checkout while something still runs in it', async () => {
+  const f = await fixture(); await record(f);
+  mkdirSync(join(f.proc, '123')); symlinkSync(f.dir, join(f.proc, '123', 'cwd'));
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0, 0]))!.reason, 'In use by a session, run or process');
+  setTimeout(() => rmSync(join(f.proc, '123'), { recursive: true }), 50);
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0, 500]))!.removed, true);
+});
+
+for (const pushed of [true, false]) test(`End session ${pushed ? 'deletes a pushed' : 'keeps an unpushed'} worktree and says so`, async () => {
+  const { startServer } = await import('../src/server.ts');
+  const { parseConfig } = await import('../src/config.ts');
+  const { WebSocket } = await import('ws');
+  const f = await fixture(), token = 'ended-test-token', ended: string[] = []; await record(f);
+  if (!pushed) { writeFileSync(join(f.dir, 'file'), 'local'); git(f.dir, 'commit', '-am', 'local'); }
+  const app = startServer({ ...parseConfig({ worlds: [{ id: 'test', repos: [f.repo] }] }), port: 0 }, token, {
+    home: f.home, procRoot: f.proc, tmuxPanes: async () => new Map(), endedWaits: [0], endPane: async (p) => { ended.push(p); return null; },
+    deps: { repoInfo: async () => ({ repo: f.repo, branch: f.branch, worktree: true }), tmuxSessionOf: async () => 'aw-test-ended' },
+    cleanupForge: async () => null,
+  });
+  await app.listen();
+  const port = (app.server.address() as { port: number }).port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`, { headers: { 'x-aw-token': token } });
+  try {
+    const toast = new Promise<string>((ok, fail) => { ws.on('error', fail); ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'toast') ok(m.text); }); });
+    await new Promise((ok, fail) => { ws.once('open', ok); ws.once('error', fail); });
+    await app.store.handle({ session_id: 'ends', hook_event_name: 'SessionStart', cwd: f.dir }, '%121');
+    const res = await fetch(`http://127.0.0.1:${port}/api/sessions/ends/end`, { method: 'POST', headers: { 'x-aw-token': token, 'content-type': 'application/json' }, body: '{"force":true}' });
+    assert.equal(res.status, 200); assert.deepEqual(ended, ['%121']);
+    assert.match(await toast, pushed ? /^Deleted the worktree aw-test/ : /^Kept the worktree aw-test: /);
+    assert.equal(existsSync(f.dir), !pushed);
+  } finally { ws.terminate(); await app.close(); }
 });

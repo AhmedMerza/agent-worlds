@@ -202,12 +202,22 @@ conversations do not rerun setup.
 
 ### Worktree cleanup
 
-Agent Worlds checks its worktrees for cleanup hourly. It removes a checkout only after `gh` or
-`glab` confirms its request merged at that exact HEAD at least three days ago, its files are clean
-(including untracked and ignored files), its commits were pushed, and no session, run or process
-uses the folder. Run/handoff data in `.aw/`, hidden tracked-file flags, another checkout of the
-same branch, or any failed safety check keep it. A source branch deleted by the forge after merge
-is fine; an unreachable forge or remote is not.
+**When you end a session** (**End**, `aw_stop`, or a finished worker closing itself), the worktree Agent
+Worlds made for it goes too, if every commit is on a remote right now or its request merged at that
+exact commit. A toast says whether it was deleted or why it was kept. The remote branch is never
+touched. `/exit`, a restart or a crash deletes nothing, nor does ending a session while another one,
+a live run or a conversation still offered for Resume uses the folder.
+
+**Every hour**, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
+exact HEAD at least three days ago, with their commits pushed. A source branch deleted by the forge
+after merge is fine; an unreachable forge or remote is not.
+
+Both keep a checkout that has uncommitted or untracked files, run/handoff data in `.aw/`, hidden
+tracked-file flags, another checkout of the same branch, a process still using it, or any failed check.
+Files git ignores go with it only when they can be remade (`vendor`, `node_modules`, build output,
+generated code, caches, Laravel logs) or are identical to the main checkout's (a copied `.env`); any other
+ignored file, such as an edited `.env`, keeps it. Other users' processes and hardened ones
+(`ssh-agent`) cannot be inspected, so only their command line counts: stop a container that mounts the folder before ending its session.
 
 Inspect checkouts under **Manage worlds → the repo → Worktrees**. Refresh only reads local state;
 **Check and remove…** rechecks the merge and every safety guard before deleting one folder.
@@ -447,7 +457,7 @@ that was already running when you updated Agent Worlds sees the new tools only a
 - A worker that ends its turn on a question is asking its lead, which is sent the question: the worker
   stays at its desk as "Waiting for its lead". It moves to Needs you if the lead has ended, can't be
   told, or has not answered for 10 minutes. Its permission requests come to you at once.
-- `aw_stop { session }` ends one of the lead's own workers, as **End** does (a run it is a step of
+- `aw_stop { session }` ends one of the lead's own workers, as **End** does, [its worktree included](#worktree-cleanup) (a run it is a step of
   stops too). A lead cannot end sessions it did not start.
 - Workers are one-task sessions. When one finishes successfully, Agent Worlds sends its final result
   to the lead and ends it automatically. If more work is needed later, the lead starts a fresh worker

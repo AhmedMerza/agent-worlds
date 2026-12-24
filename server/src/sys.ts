@@ -1,6 +1,7 @@
 import { execFile } from './child.ts';
 import { dirname, basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { availableParallelism } from 'node:os';
 import { statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { recordWorktree } from './worktree-cleanup.ts';
@@ -159,7 +160,7 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     const made = await runErr('git', ['-C', opts.repo, 'branch', '--no-track', branch, baseSha]);
     if (made !== null) throw new Error(`could not create branch ${branch}: ${made}`);
     // A big checkout (30k+ files) takes well over 30s; a kill there left a branch with no worktree.
-    const err = await runErr('git', ['-C', opts.repo, 'worktree', 'add', dir, branch], WORKTREE_ADD_TIMEOUT_MS);
+    const err = await runErr('git', ['-C', opts.repo, '-c', `checkout.workers=${CHECKOUT_WORKERS}`, 'worktree', 'add', dir, branch], WORKTREE_ADD_TIMEOUT_MS);
     if (err !== null) {
       const list = (await run('git', ['-C', opts.repo, 'worktree', 'list', '--porcelain'], WORKTREE_ADD_TIMEOUT_MS)) ?? '';
       for (const entry of list.split('\n\n')) {
@@ -218,6 +219,8 @@ export async function createSession(opts: { repo: string; task?: string; worktre
   return { tmuxSession: name, dir, branch, pane: PANE_RE.test(pane) ? pane : null, ...(setupFile ? { setupFile } : {}) };
 }
 
+/** Git writes a checkout one file at a time unless told otherwise: 34k files took 12 s, 4 s with 8 workers. Small repos stay on one (git's own threshold). */
+const CHECKOUT_WORKERS = Math.min(8, availableParallelism());
 export const WORKTREE_ADD_TIMEOUT_MS = 10 * 60_000;
 /** null on success, else the reason: a timeout says so, and git's progress lines ("Updating files: 20%") are dropped. */
 export function runErr(cmd: string, args: string[], timeout = 30_000): Promise<string | null> {
