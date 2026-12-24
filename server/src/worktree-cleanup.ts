@@ -6,15 +6,21 @@ import { execFile } from './child.ts';
 import { branchChange, type ForgeLookup } from './forge.ts';
 
 const run = promisify(execFile);
-const git = async (repo: string, ...args: string[]) => (await run('git', ['-C', repo, ...args], {
-  timeout: 15_000, maxBuffer: 4 << 20,
+const gitFor = async (timeout: number, repo: string, ...args: string[]) => (await run('git', ['-C', repo, ...args], {
+  timeout, maxBuffer: 4 << 20,
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
 })).stdout.trimEnd();
+const git = (repo: string, ...args: string[]) => gitFor(15_000, repo, ...args);
+/** Deleting a big checkout on a busy disk takes minutes, and a git killed halfway leaves half a checkout. */
+const REMOVE_TIMEOUT_MS = 10 * 60_000;
+/** The merge must be three days old anyway: asking the forge about each idle checkout once a day is enough. */
+const FORGE_RECHECK = 24 * 3600_000;
 const inside = (path: string, parent: string) => path === parent || path.startsWith(parent + sep);
 export const CLEANUP_DELAY = 3 * 24 * 3600_000;
+const IN_USE = 'In use by a session, run or process';
 export type WorktreeRecord = { session: string; repo: string; dir: string; branch: string; baseSha: string; createdAt: number; removedAt?: number };
 export type WorktreeRow = { repo: string; dir: string; branch: string | null; head: string; owned: boolean; bytes: number | null; ageMs: number; live: boolean | null; reason: string | null; url?: string };
-export type CleanupOptions = { home: string; repos: () => string[]; liveDirs: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
+export type CleanupOptions = { home: string; repos: () => string[]; liveDirs: () => string[]; /** Folders of conversations still offered for Resume: ending another session there keeps them. */ resumableDirs?: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
 
 type CleanupJournal = {
   id: string; repo: string; dir: string; quarantine: string; branch: string; head: string;
@@ -48,51 +54,107 @@ export async function recordWorktree(home: string, record: WorktreeRecord) {
   await rename(file + '.tmp', file);
 }
 
-/** Every process counts, including shells and dev servers. Inaccessible /proc is unknown, never idle. */
-export async function processUse(dir: string, procRoot = '/proc'): Promise<boolean | null> {
+/** What running processes hold open. `unknown`: a read failed for a reason other than permission, so absence proves nothing. */
+type ProcessScan = { paths: Set<string>; git: boolean; unknown: boolean };
+
+/**
+ * One pass over /proc. Every machine has processes that refuse to be read: other users' (root, mysql,
+ * containers) and our own hardened ones (ssh-agent, the login's sd-pam). Only their command line
+ * counts, or nothing could ever be called idle. This guards running work, not data: what is in the
+ * folder has its own checks. ENOENT/ESRCH means that handle or process is gone, not hidden.
+ */
+async function scanProcesses(procRoot = '/proc'): Promise<ProcessScan | null> {
   let names: string[];
   try { names = await readdir(procRoot); } catch { return null; }
-  let unknown = false;
-  for (const pid of names.filter((n) => /^\d+$/.test(n))) {
+  const scan: ProcessScan = { paths: new Set(), git: false, unknown: false };
+  const add = (path: string) => scan.paths.add(path.replace(/ \(deleted\)$/, ''));
+  const isGit = (name: string) => /^git(?:-|$)/.test(name);
+  const look = async (pid: string) => {
     const folder = join(procRoot, pid);
-    try {
-      // Deleted-but-open files still belong to the checkout. Include directory handles,
-      // mapped files and executable/root links, not just the process's current directory.
-      const uses = (path: string) => inside(path.replace(/ \(deleted\)$/, ''), dir);
-      for (const link of ['cwd', 'exe', 'root']) if (uses(await readlink(join(folder, link)))) return true;
-      for (const fd of await readdir(join(folder, 'fd'))) if (uses(await readlink(join(folder, 'fd', fd)))) return true;
-      const maps = await readFile(join(folder, 'maps'), 'utf8');
-      for (const line of maps.split('\n')) {
-        const path = line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(.*)$/)?.[1];
-        if (path && uses(path.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))))) return true;
+    let denied = false;
+    const read = async <T>(fn: () => Promise<T>): Promise<T | null> => {
+      try { return await fn(); }
+      catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? '';
+        if (['EACCES', 'EPERM'].includes(code)) denied = true;
+        else if (!['ENOENT', 'ESRCH'].includes(code)) scan.unknown = true;
+        return null;
       }
-    } catch {
-      // Ignore only a process proven gone. Permission failures (any UID), missing
-      // links on a live process and racing fd closures cannot prove the tree idle.
-      try { await lstat(folder); unknown = true; }
-      catch (e) { if (!['ENOENT', 'ESRCH'].includes((e as NodeJS.ErrnoException).code ?? '')) unknown = true; }
+    };
+    // Deleted-but-open files still belong to the checkout. Include directory handles,
+    // mapped files and executable/root links, not just the process's current directory.
+    for (const link of ['cwd', 'exe', 'root']) {
+      const path = await read(() => readlink(join(folder, link)));
+      if (path === null) continue;
+      add(path);
+      if (link === 'exe' && isGit(basename(path.replace(/ \(deleted\)$/, '')))) scan.git = true;
     }
-  }
-  return unknown ? null : false;
+    for (const fd of await read(() => readdir(join(folder, 'fd'))) ?? []) {
+      const path = await read(() => readlink(join(folder, 'fd', fd)));
+      if (path?.startsWith('/')) add(path);
+    }
+    for (const line of (await read(() => readFile(join(folder, 'maps'), 'utf8')) ?? '').split('\n')) {
+      const path = line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/)?.[1];
+      if (path) add(path.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))));
+    }
+    if (!denied) return;
+    // Readable for everyone, whoever owns the process.
+    if (isGit((await readFile(join(folder, 'comm'), 'utf8').catch(() => '')).trim())) scan.git = true;
+    for (const arg of (await readFile(join(folder, 'cmdline'), 'utf8').catch(() => '')).split('\0')) if (arg.startsWith('/')) add(arg);
+  };
+  // Several at a time: one after another took 4 s on a busy machine, and a removal looks three times.
+  const pids = names.filter((n) => /^\d+$/.test(n));
+  await Promise.all(Array.from({ length: 16 }, async () => { for (let pid = pids.pop(); pid; pid = pids.pop()) await look(pid); }));
+  return scan;
+}
+
+/** Whether a process uses this folder; null when that cannot be told. Pass a scan to check many folders at once. */
+export async function processUse(dir: string, procRoot = '/proc', scan?: ProcessScan | null): Promise<boolean | null> {
+  const seen = scan === undefined ? await scanProcesses(procRoot) : scan;
+  if (!seen) return null;
+  for (const path of seen.paths) if (inside(path, dir)) return true;
+  return seen.unknown ? null : false;
 }
 
 /** A Git add may have resolved a ref before registering its checkout. Fail closed
  * for every UID. Scan before the final worktree list: an add that exits during
  * this scan must have registered by the time that subsequent list is read. */
 async function gitRunning(procRoot = '/proc'): Promise<boolean | null> {
-  let names: string[];
-  try { names = await readdir(procRoot); } catch { return null; }
-  let unknown = false;
-  for (const pid of names.filter((n) => /^\d+$/.test(n))) {
-    const folder = join(procRoot, pid);
-    try {
-      if (/^git(?:-|$)/.test(basename((await readlink(join(folder, 'exe'))).replace(/ \(deleted\)$/, '')))) return true;
-    } catch {
-      try { await lstat(folder); unknown = true; }
-      catch (e) { if (!['ENOENT', 'ESRCH'].includes((e as NodeJS.ErrnoException).code ?? '')) unknown = true; }
+  const seen = await scanProcesses(procRoot);
+  return !seen ? null : seen.git ? true : seen.unknown ? null : false;
+}
+
+/** Ignored by git AND remade by an install, a build or a run. Anything not listed here is kept. */
+const REBUILT_DIRS = new Set(['node_modules', 'vendor', 'build', 'dist', '.dart_tool', '.gradle', '.kotlin', 'Pods', 'ephemeral', '.symlinks',
+  '__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache', '.vite', '.vite-cache', '.next', '.nuxt', '.turbo', '.phpunit.cache']);
+const REBUILT_FILES = [
+  /\.(g|freezed|mocks)\.dart$/, /(^|\/)app_localizations(_\w+)?\.dart$/, /(^|\/)\.flutter-plugins(-dependencies)?$/,
+  /(^|\/)GeneratedPluginRegistrant\.(h|m|java|swift)$/, /(^|\/)(Generated\.xcconfig|flutter_export_environment\.sh)$/,
+  /(^|\/)\.phpunit\.result\.cache$/, /(^|\/)bootstrap\/cache\/[^/]+\.php$/, /(^|\/)storage\/logs\//,
+  /(^|\/)storage\/framework\/(cache|views|sessions|testing)\//, /\.tsbuildinfo$/, /\.pyc$/, /(^|\/)\.eslintcache$/, /(^|\/)(auto-imports|components)\.d\.ts$/,
+];
+
+/** The first thing in the checkout that removal would lose, or null: tracked changes, new files, ignored files we cannot remake. */
+async function unsaved(repo: string, dir: string): Promise<string | null> {
+  const entries = (await git(dir, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching')).split('\0').filter(Boolean);
+  if (entries.some((e) => !e.startsWith('!! '))) return 'Uncommitted or untracked files';
+  for (const entry of entries) {
+    const path = entry.slice(3);
+    // `path` ends in / for a folder, so a FILE called build or vendor is not taken for one.
+    if (path.split('/').slice(0, -1).some((part) => REBUILT_DIRS.has(part)) || REBUILT_FILES.some((re) => re.test(path))) continue;
+    const file = join(dir, path), stat = await lstat(file);
+    // A link holds no data of its own; its target stays.
+    if (stat.isSymbolicLink()) continue;
+    // Setup copies .env and friends from the main checkout: the same bytes there means nothing is lost.
+    if (stat.isFile()) {
+      const [here, main] = await Promise.all([readFile(file), readFile(join(repo, path)).catch(() => null)]);
+      if (main && here.equals(main)) continue;
+      // Flutter writes this one, but people add API keys to it: only SDK paths and build numbers are remade.
+      if (/(^|\/)local\.properties$/.test(path) && here.toString().split('\n').every((l) => /^\s*($|#|(sdk|ndk|cmake)\.dir=|flutter\.)/.test(l))) continue;
     }
+    return `Ignored files that may not be rebuildable: ${path}`;
   }
-  return unknown ? null : false;
+  return null;
 }
 
 async function size(dir: string): Promise<number | null> {
@@ -107,6 +169,7 @@ async function size(dir: string): Promise<number | null> {
 export class WorktreeCleanup {
   private lock: Promise<unknown> = Promise.resolve();
   private opts: CleanupOptions;
+  private asked = new Map<string, { head: string; at: number }>();
   constructor(opts: CleanupOptions) { this.opts = opts; }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.lock.then(fn, fn); this.lock = next.catch(() => {}); return next;
@@ -212,9 +275,9 @@ export class WorktreeCleanup {
     }
     return out;
   }
-  private async candidates(): Promise<WorktreeRow[]> {
+  private async candidates(only?: string): Promise<WorktreeRow[]> {
     const records = await this.records(), rows: WorktreeRow[] = [];
-    for (const repo of new Set([...this.opts.repos(), ...records.filter((r) => !r.removedAt).map((r) => r.repo)])) {
+    for (const repo of only ? [only] : new Set([...this.opts.repos(), ...records.filter((r) => !r.removedAt).map((r) => r.repo)])) {
       try {
         const canonical = await realpath(repo);
         if (canonical !== resolve(repo)) continue;
@@ -235,27 +298,32 @@ export class WorktreeCleanup {
     }
     return rows;
   }
-  private async inspect(row: WorktreeRow, verifyForge = true): Promise<WorktreeRow> {
+  /** `verify`: 'local' reads this machine only; 'merged' also wants a request merged three days ago; 'pushed' wants the commits on a remote. */
+  private async inspect(row: WorktreeRow, verify: 'local' | 'merged' | 'pushed', scan?: ProcessScan | null): Promise<WorktreeRow> {
     const keep = (reason: string | null) => ({ ...row, reason });
     try {
       if (await realpath(row.dir) !== row.dir || !(await lstat(row.dir)).isDirectory()) return keep('Worktree path changed');
-      row.live = this.opts.liveDirs().some((d) => inside(d, row.dir)) || await processUse(row.dir, this.opts.procRoot);
-      if (row.live !== false) return keep(row.live ? 'In use by a session, run or process' : 'Cannot verify running processes');
+      row.live = this.opts.liveDirs().some((d) => inside(d, row.dir)) || await processUse(row.dir, this.opts.procRoot, scan);
+      if (row.live !== false) return keep(row.live ? IN_USE : 'Cannot verify running processes');
       if (!row.branch) return keep('Detached HEAD');
       const attached = await branchCheckouts(row.repo, row.branch);
       if (attached.length !== 1 || attached[0] !== row.dir) return keep('Local branch is checked out elsewhere');
       if ((await git(row.dir, 'rev-parse', '--show-toplevel')) !== row.dir) return keep('Worktree path changed');
       if ((await git(row.dir, 'ls-files', '-v')).split('\n').some((line) => /^[a-zS]/.test(line))) return keep('Tracked files hide changes from Git status');
-      if ((await git(row.dir, 'status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching')).length) return keep('Uncommitted, untracked or ignored files');
       // Even tracked run/handoff notes must survive cleanup.
       try { if ((await readdir(join(row.dir, '.aw'))).length) return keep('Run or handoff data in .aw/'); }
       catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return keep('Cannot inspect .aw/ data'); }
-      if (!verifyForge) return keep(null);
-      const remotes = (await git(row.repo, 'remote')).split('\n');
-      const target = remotes.includes('upstream') ? 'upstream' : remotes.includes('origin') ? 'origin' : null;
+      const lost = await unsaved(row.repo, row.dir);
+      if (lost) return keep(lost);
+      if (verify === 'local') return keep(null);
+      if (verify === 'pushed') {
+        if (await this.onRemote(row)) return keep(null);
+        const merged = await this.forgeChange(row).catch(() => null);
+        return keep(merged?.change?.state === 'merged' && merged.change.headSha === row.head ? null : 'Its last commits were not found on any remote');
+      }
+      const { remotes, target, change } = await this.forgeChange(row);
+      this.asked.set(row.dir, { head: row.head, at: this.opts.now?.() ?? Date.now() });
       if (!target) return keep('No forge remote');
-      const remote = await git(row.repo, 'remote', 'get-url', target);
-      const change = await (this.opts.forge ?? branchChange)(row.repo, remote, row.branch);
       if (!change) return keep('Cannot verify a unique forge change');
       row.url = change.url;
       if (change.state !== 'merged') return keep('Pull or merge request is not merged');
@@ -272,31 +340,86 @@ export class WorktreeCleanup {
       return keep(null);
     } catch { return keep('Safety check failed or forge/remote unreachable'); }
   }
+  private async forgeChange(row: WorktreeRow) {
+    const remotes = (await git(row.repo, 'remote')).split('\n');
+    const target = remotes.includes('upstream') ? 'upstream' : remotes.includes('origin') ? 'origin' : null;
+    const change = target && row.branch ? await (this.opts.forge ?? branchChange)(row.repo, await git(row.repo, 'remote', 'get-url', target), row.branch) : null;
+    return { remotes, target, change };
+  }
+  /**
+   * Whether a remote holds this commit right now. Tracking refs only say where to look: a branch
+   * may have been deleted or rewritten there since, so the remote itself is asked.
+   */
+  private async onRemote(row: WorktreeRow): Promise<boolean> {
+    const refs = (await git(row.repo, 'for-each-ref', '--contains', row.head, '--format=%(refname)', 'refs/remotes')).split('\n').filter(Boolean);
+    for (const remote of (await git(row.repo, 'remote')).split('\n').filter(Boolean)) {
+      const prefix = `refs/remotes/${remote}/`;
+      const branches = refs.filter((r) => r.startsWith(prefix) && r !== prefix + 'HEAD').map((r) => r.slice(prefix.length));
+      if (!branches.length) continue;
+      try {
+        const live = new Map((await git(row.repo, 'ls-remote', '--heads', remote)).split('\n').map((l) => l.split('\t')).map(([sha, ref]) => [ref?.slice(11), sha]));
+        const has = (sha: string) => git(row.repo, 'merge-base', '--is-ancestor', row.head, sha).then(() => true, () => false);
+        const moved: string[] = [];
+        for (const branch of branches) {
+          const sha = live.get(branch);
+          if (!sha) continue;
+          if (sha === await git(row.repo, 'rev-parse', prefix + branch) || await has(sha)) return true;
+          moved.push(branch);
+        }
+        // Moved on since the last fetch (a busy default branch): get the new tip and look again.
+        for (const branch of moved.sort((a, b) => Number(b === row.branch) - Number(a === row.branch)).slice(0, 3)) {
+          await git(row.repo, 'fetch', '-q', '--no-tags', remote, `refs/heads/${branch}`);
+          if (await has(live.get(branch)!)) return true;
+        }
+      } catch { /* this remote cannot be asked; another may hold it */ }
+    }
+    return false;
+  }
   list(repo?: string): Promise<WorktreeRow[]> {
     return this.serial(async () => {
       await this.reconcilePending();
       const rows = (await this.pendingRows()).filter((r) => !repo || r.repo === repo);
       const pending = await this.journals();
+      const scan = await scanProcesses(this.opts.procRoot);
       for (const row of (await this.candidates()).filter((r) => !repo || r.repo === repo)) {
         if (pending.some((j) => j.repo === row.repo && (j.dir === row.dir || j.quarantine === row.dir || j.branch === row.branch))) continue;
-        const checked = await this.inspect(row, false);
+        const checked = await this.inspect(row, 'local', scan);
         checked.bytes = await size(row.dir).catch(() => null);
         rows.push(checked);
       }
       return rows;
     });
   }
-  remove(dir: string, explicit = false): Promise<{ removed: boolean; reason: string | null }> {
+  /**
+   * The user ended the session this checkout was made for. It goes once the agent has quit, if its commits are
+   * on a remote; the merge need not have happened. Null when Agent Worlds did not make a checkout there.
+   */
+  async removeEnded(cwd: string, waits = [1_000, 4_000, 10_000]): Promise<{ dir: string; removed: boolean; reason: string | null } | null> {
+    const record = (await this.records()).find((r) => !r.removedAt && inside(cwd, r.dir));
+    if (!record) return null;
+    let result = { removed: false, reason: IN_USE as string | null };
+    // Agents take a moment to quit after their terminal closes.
+    for (const wait of waits) {
+      await new Promise((ok) => setTimeout(ok, wait));
+      result = await this.remove(record.dir, false, { ended: record, repo: record.repo });
+      if (result.reason !== IN_USE) break;
+    }
+    return { dir: record.dir, ...result };
+  }
+  /** `scan` is one earlier look at the processes, enough to rule a folder OUT; removal itself always looks again.
+   * `ended` is the creation record of a session just ended. `repo` saves listing every other repo. */
+  remove(dir: string, explicit = false, { ended, scan, repo }: { ended?: WorktreeRecord; scan?: ProcessScan | null; repo?: string } = {}): Promise<{ removed: boolean; reason: string | null }> {
     return this.serial(async () => {
+      if (ended && this.opts.resumableDirs?.().some((d) => inside(d, dir))) return { removed: false, reason: 'Another conversation in it can still be resumed' };
       await this.reconcilePending();
       const pending = await this.journals();
       if (pending.some((j) => j.dir === dir || j.quarantine === dir))
         return { removed: false, reason: 'Cleanup recovery pending; refresh the worktree list for the retained location and recovery SHA' };
-      const row = (await this.candidates()).find((r) => r.dir === dir);
+      const row = (await this.candidates(repo)).find((r) => r.dir === dir);
       if (!row) return { removed: false, reason: 'Not a registered linked worktree' };
       if (pending.some((j) => j.repo === row.repo && j.branch === row.branch)) return { removed: false, reason: 'Cleanup recovery pending for this branch' };
-      if (!row.owned && !explicit) return { removed: false, reason: 'Not an Agent Worlds worktree; explicit removal required' };
-      const checked = await this.inspect(row);
+      if (!row.owned && !explicit && !ended) return { removed: false, reason: 'Not an Agent Worlds worktree; explicit removal required' };
+      const checked = await this.inspect(row, ended ? 'pushed' : 'merged', scan);
       if (checked.reason) return { removed: false, reason: checked.reason };
       let quarantine: string | undefined;
       let staging: string | undefined;
@@ -323,7 +446,7 @@ export class WorktreeCleanup {
         if (this.opts.liveDirs().some((d) => inside(d, dir)) || await processUse(dir, this.opts.procRoot) !== false
           || (await git(dir, 'ls-files', '-v')).split('\n').some((line) => /^[a-zS]/.test(line))
           || (await readdir(join(dir, '.aw')).catch((e) => { if (e.code === 'ENOENT') return []; throw e; })).length
-          || (await git(dir, 'status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching')).length
+          || await unsaved(row.repo, dir)
           || (await git(dir, 'rev-parse', 'HEAD')) !== row.head
           || (await git(dir, 'branch', '--show-current')) !== row.branch) return { removed: false, reason: 'Worktree changed during checks' };
         await this.opts.step?.('beforeQuarantine', dir);
@@ -331,19 +454,19 @@ export class WorktreeCleanup {
         const moved = join(staging, 'checkout');
         journal = { id: randomUUID(), repo: row.repo, dir, quarantine: moved, branch: row.branch!, head: row.head, phase: 'checkout' };
         await this.saveJournal(journal);
-        await git(row.repo, 'worktree', 'move', '--', dir, moved); // Same filesystem; NEVER --force.
+        await gitFor(REMOVE_TIMEOUT_MS, row.repo, 'worktree', 'move', '--', dir, moved); // Same filesystem; NEVER --force.
         quarantine = moved;
         await this.opts.step?.('afterQuarantine', moved);
         // Writers using the original pathname can now only create a separate folder.
         // Handles that followed the move are detected by the full process scan.
-        const final = await this.inspect({ ...row, dir: moved }, false);
+        const final = await this.inspect({ ...row, dir: moved }, 'local');
         if (final.reason || this.opts.liveDirs().some((d) => inside(d, dir))
           || (await git(moved, 'rev-parse', 'HEAD')) !== row.head
           || (await git(moved, 'branch', '--show-current')) !== row.branch) {
           await restore();
           return { removed: false, reason: final.reason ?? 'Worktree changed during checks' };
         }
-        await git(row.repo, 'worktree', 'remove', '--', moved); // NEVER --force
+        await gitFor(REMOVE_TIMEOUT_MS, row.repo, 'worktree', 'remove', '--', moved); // NEVER --force
         quarantine = undefined;
         await this.markRemoved(journal);
         let note: string | null = null;
@@ -351,7 +474,9 @@ export class WorktreeCleanup {
         let recoveryPending = false;
         try {
           // Atomic compare-and-delete: an external ref update must never lose its new commits.
-          if ((await branchCheckouts(row.repo, row.branch!)).length) note = 'Worktree removed; local branch kept because it is checked out elsewhere';
+          // An agent may have switched to a branch it did not make here (dev, a colleague's): that one is not ours to delete.
+          if (ended && row.branch !== ended.branch) note = `Worktree removed; local branch ${row.branch} kept`;
+          else if ((await branchCheckouts(row.repo, row.branch!)).length) note = 'Worktree removed; local branch kept because it is checked out elsewhere';
           else {
             await this.opts.step?.('beforeBranchDelete', dir);
             journal.phase = 'branch';
@@ -410,7 +535,15 @@ export class WorktreeCleanup {
       return (await this.candidates()).filter((r) => ![...recovering, ...pending].some((j) => j.repo === r.repo && (j.dir === r.dir || j.quarantine === r.dir || j.branch === r.branch)));
     });
     const results = [];
-    for (const row of rows) if (row.owned) results.push({ dir: row.dir, ...await this.remove(row.dir) });
+    // One look at the processes rules out the busy folders; a look per folder took 3 s each, 40 minutes a sweep.
+    const scan = await scanProcesses(this.opts.procRoot);
+    const now = this.opts.now?.() ?? Date.now();
+    for (const row of rows) {
+      const asked = this.asked.get(row.dir);
+      if (!row.owned || (asked?.head === row.head && now - asked.at < FORGE_RECHECK)) continue;
+      const busy = this.opts.liveDirs().some((d) => inside(d, row.dir)) || await processUse(row.dir, this.opts.procRoot, scan);
+      results.push({ dir: row.dir, ...busy ? { removed: false, reason: IN_USE } : await this.remove(row.dir, false, { scan, repo: row.repo }) });
+    }
     return results;
   }
 }
