@@ -1,7 +1,7 @@
 import { readdirSync, statSync, readFileSync, readlinkSync, existsSync, openSync, readSync, closeSync } from 'node:fs';
 import { glob, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { dirname, basename, join } from 'node:path';
 import { readHead, readTail, userPrompt } from './transcript.ts';
 import type { AgentId } from './agents.ts';
 
@@ -277,8 +277,9 @@ function codexRollouts(codexHome: string): { name: string; path: string; mtime: 
 }
 
 // A rollout's first line never changes once written: read it once per file, not on every 10 s scan.
-const codexMetas = new Map<string, { id: string; cwd: string }>();
-function codexMeta(path: string): { id: string; cwd: string } | null {
+type CodexMeta = { id: string; cwd: string; helper: boolean };
+const codexMetas = new Map<string, CodexMeta>();
+function codexMeta(path: string): CodexMeta | null {
   const hit = codexMetas.get(path);
   if (hit) return hit;
   const meta = readCodexMeta(path);
@@ -288,12 +289,12 @@ function codexMeta(path: string): { id: string; cwd: string } | null {
   }
   return meta;
 }
-function readCodexMeta(path: string): { id: string; cwd: string } | null {
+function readCodexMeta(path: string): CodexMeta | null {
   const meta = firstEntry(path);
   if (meta?.type !== 'session_meta') return null;
   const p = meta.payload ?? {};
   const id = typeof p.id === 'string' ? p.id : p.session_id;
-  return typeof id === 'string' && SESSION_ID_RE.test(id) && typeof p.cwd === 'string' ? { id, cwd: p.cwd } : null;
+  return typeof id === 'string' && SESSION_ID_RE.test(id) && typeof p.cwd === 'string' ? { id, cwd: p.cwd, helper: !!p.source?.subagent } : null; // helper: a subagent's own log
 }
 
 /** A Codex session's newest rollout, by its resumable id. */
@@ -335,11 +336,16 @@ export async function codexHistory(codexHome: string, limit: number, repo?: stri
 }
 
 /** A running Codex's session: the newest rollout log whose session_meta names its cwd. */
-function codexSessionFor(cwd: string, files: { path: string; mtime: number }[]): { id: string; path: string } | null {
+function codexSessionFor(cwd: string, files: { path: string; mtime: number }[], open: Set<string>): { id: string; path: string } | null {
+  // Codex keeps its conversation's log open, and those of the helpers it started: the one that is no helper's is it.
+  for (const f of files) {
+    const meta = open.has(f.path) ? codexMeta(f.path) : null;
+    if (meta && !meta.helper) return { id: meta.id, path: f.path };
+  }
   // A live process's log is appended to, but an idle one can sit for weeks: look a year back, newest first.
   for (const f of files.filter((f) => f.mtime > Date.now() - 366 * 86400_000).slice(0, 200)) {
     const meta = codexMeta(f.path);
-    if (meta?.cwd === cwd) return { id: meta.id, path: f.path };
+    if (meta?.cwd === cwd && !meta.helper) return { id: meta.id, path: f.path };
   }
   return null;
 }
@@ -383,6 +389,29 @@ export type AgentHomes = { codex?: string; qwen?: string; gemini?: string; agy?:
  * [] elsewhere). Print-mode runs (-p, codex exec) and our own runs (AGENT_WORLDS_DISABLE=1) are skipped.
  * `home` is Agent Worlds' home (its kimi-home link is searched too).
  */
+/** The files a process has open. */
+function openFiles(procDir: string): Set<string> {
+  const out = new Set<string>();
+  try {
+    for (const fd of readdirSync(join(procDir, 'fd'))) { try { out.add(readlinkSync(join(procDir, 'fd', fd))); } catch { /* closed meanwhile */ } }
+  } catch { /* gone, or not readable */ }
+  return out;
+}
+
+/**
+ * The conversation a running Claude is in now, from its own <config>/sessions/<pid>.json. Its --resume flag only says
+ * where it started: after /clear that is an older conversation. Null when there is no file, or it is an earlier process's.
+ */
+function claudeSessionFor(pid: string, procDir: string, projectsDir: string): string | null {
+  try {
+    const f = JSON.parse(readFileSync(join(dirname(projectsDir), 'sessions', `${pid}.json`), 'utf8'));
+    if (typeof f.sessionId !== 'string' || !SESSION_ID_RE.test(f.sessionId)) return null;
+    let started: string | undefined; // field 22 of stat, counted after the name (which may hold spaces)
+    try { const st = readFileSync(join(procDir, 'stat'), 'utf8'); started = st.slice(st.lastIndexOf(')') + 2).split(' ')[19]; } catch { /* no stat */ }
+    return started && f.procStart !== undefined && String(f.procStart) !== started ? null : f.sessionId;
+  } catch { return null; }
+}
+
 export function scanAgents(procRoot: string, projectsDir: string, opts: { uid?: number; home?: string; homes?: AgentHomes } = {}): AgentProc[] {
   const uid = opts.uid ?? process.getuid?.() ?? -1;
   const homes: Required<AgentHomes> = {
@@ -416,7 +445,7 @@ export function scanAgents(procRoot: string, projectsDir: string, opts: { uid?: 
       let sessionId: string | null = null, log: string | null = null, prompt: string | null = null;
       if (agent === 'claude') {
         const flag = argv.findIndex((a) => a === '--resume' || a === '-r' || a === '--session-id');
-        const named = flag >= 0 && SESSION_ID_RE.test(argv[flag + 1] ?? '') ? argv[flag + 1] : null;
+        const named = claudeSessionFor(pid, d, projectsDir) ?? (flag >= 0 && SESSION_ID_RE.test(argv[flag + 1] ?? '') ? argv[flag + 1] : null);
         if (!named && !newest.has(cwd)) newest.set(cwd, newestTranscript(projectsDir, cwd));
         sessionId = named ?? newest.get(cwd)!;
       } else if (agent === 'kimi') {
@@ -425,7 +454,7 @@ export function scanAgents(procRoot: string, projectsDir: string, opts: { uid?: 
       } else if (agent === 'qwen') {
         sessionId = qwenSessionFor(+pid, cwd, homes.qwen);
       } else if (agent === 'codex') {
-        const s = codexSessionFor(cwd, rollouts ??= codexRollouts(homes.codex));
+        const s = codexSessionFor(cwd, rollouts ??= codexRollouts(homes.codex), openFiles(d));
         sessionId = s?.id ?? null; log = s?.path ?? null;
       } else if (agent === 'gemini') {
         const s = geminiSessionFor(cwd, homes.gemini);

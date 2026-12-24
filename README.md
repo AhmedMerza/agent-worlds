@@ -459,6 +459,9 @@ that was already running when you updated Agent Worlds sees the new tools only a
   told, or has not answered for 10 minutes. Its permission requests come to you at once.
 - `aw_stop { session }` ends one of the lead's own workers, as **End** does, [its worktree included](#worktree-cleanup) (a run it is a step of
   stops too). A lead cannot end sessions it did not start.
+- Leads come first in Chats and in the rooms' session lists, with their workers folded under them. To put one lead
+  under another, open its chat or terminal and pick **Reports to** at the top (also on its card and in its details): it
+  becomes a sub-lead, the other one the top lead. This only changes how they are shown, not how they work or message each other.
 - Workers are one-task sessions. When one finishes successfully, Agent Worlds sends its final result
   to the lead and ends it automatically. If more work is needed later, the lead starts a fresh worker
   with `aw_spawn` instead of reusing the finished session. Waiting, failed and run-step sessions stay open.

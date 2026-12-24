@@ -328,6 +328,9 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     pendingViews.clear();
   }
   const parents = new Placements(join(home, 'parents.json'));
+  const leads = new Placements(join(home, 'leads.json'));
+  // Leads from before leads.json existed
+  for (const id of new Set(Object.values(parents.data))) if (!leads.get(id)) leads.set(id, '1');
   const store = new Store(cfg, {
     repoInfo: sys.repoInfo, branchOf: sys.branchOf, tmuxSessionOf: sys.tmuxSessionOf,
     clientsConnected: () => wss.clients.size > 0,
@@ -335,7 +338,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     stats: new Stats(join(home, 'stats.json')),
     placements: new Placements(join(home, 'placements.json')),
     labels: new Placements(join(home, 'labels.json')),
-    parents,
+    parents, leads,
+    reports: new Placements(join(home, 'reports.json')),
     onRenamed: (from, to) => {
       recovery.rename(from, to);
       mailbox.rename(from, to);
@@ -1216,14 +1220,18 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       });
       return send(res, 200, { run: r });
     }
-    // End: quits the agent and closes its terminal. Label: your name for it on its name tag.
-    const em = url.pathname.match(/^\/api\/sessions\/([^/]+)\/(end|label)$/);
+    // End: quits the agent and closes its terminal. Label: your name for it on its name tag. Reports-to: the lead you put it under.
+    const em = url.pathname.match(/^\/api\/sessions\/([^/]+)\/(end|label|reports-to)$/);
     if (em && method === 'POST') {
       const s = store.sessions.get(decodeURIComponent(em[1]));
       if (!s) return send(res, 404, { error: 'no such session' });
       const body = await readBody(req).catch(() => ({} as Record<string, unknown>));
       if (em[2] === 'label') {
         const err = store.relabel(s.id, body.label);
+        return err ? send(res, err[0], { error: err[1] }) : send(res, 200, { ok: true });
+      }
+      if (em[2] === 'reports-to') {
+        const err = store.setReportsTo(s.id, body.reportsTo);
         return err ? send(res, err[0], { error: err[1] }) : send(res, 200, { ok: true });
       }
       if ((s.state === 'working' || s.state === 'waiting') && body.force !== true) {

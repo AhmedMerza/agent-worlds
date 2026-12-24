@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, symlinkSync, utimesSync, chmodSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import WebSocket from 'ws';
 import { history, codexHistory, codexSession, inRepo, scanClaude, scanAgents, projectDirName, findTranscript, newestTranscript } from '../src/history.ts';
 import { startServer, spawnTmuxPty } from '../src/server.ts';
@@ -643,5 +643,52 @@ test('end: closes the pane after a yes mid-turn, and drops the card; label: name
     assert.deepEqual(ended, ['%7']);
     assert.equal(app.store.sessions.has('s-7'), false, 'the card is gone');
     assert.equal((await post('s-7/end', {})).status, 404);
+  } finally { await app.close(); }
+});
+
+test('after a restart a session is known by the conversation it is in now, so it is not offered as interrupted', async () => {
+  const root = tmp(), repo = join(root, 'repo-a');
+  mkdirSync(repo);
+  const { dir } = projects(root, repo);
+  const old = 'aaaaaaaa-7777-4777-8777-777777777777', cleared = 'bbbbbbbb-7777-4777-8777-777777777777', reused = 'cccccccc-7777-4777-8777-777777777777';
+  const main = '01a1a637-1817-7a02-8752-f0179201de3b', helper = '01a2a6f2-64f9-7a02-8752-f0179201de3b', other = '01a2a6f3-64f9-7a02-8752-f0179201de3b';
+  // Claude's own record of each process: 701 was cleared since it was resumed; 702's file is left from an earlier process
+  mkdirSync(join(dirname(dir), 'sessions'), { recursive: true });
+  writeFileSync(join(dirname(dir), 'sessions', '701.json'), JSON.stringify({ pid: 701, procStart: '9429', sessionId: cleared }));
+  writeFileSync(join(dirname(dir), 'sessions', '702.json'), JSON.stringify({ pid: 702, procStart: '1', sessionId: old }));
+  // Codex's logs, newest first: another conversation in the folder, a helper of the running one, the running one
+  const codex = join(root, 'codex-home'), day = join(codex, 'sessions', '2026', '11', '04');
+  mkdirSync(day, { recursive: true });
+  const rollout = (id: string, source: unknown, age: number) => {
+    const p = join(day, `rollout-2026-11-04T13-59-50-${id}.jsonl`), at = Date.now() / 1000 - age;
+    writeFileSync(p, JSON.stringify({ type: 'session_meta', payload: { id, cwd: repo, source } }) + '\n');
+    utimesSync(p, at, at);
+    return p;
+  };
+  rollout(other, 'cli', 10);
+  const logs = [rollout(helper, { subagent: { thread_spawn: { parent_thread_id: main } } }, 20), rollout(main, 'cli', 30)];
+  const env = (pane: string) => ({ AGENT_WORLDS_HOME: root, TMUX_PANE: pane });
+  const proc = fakeProc(root, [
+    { pid: 701, argv: ['claude', '--resume', old], env: env('%31'), cwd: repo },
+    { pid: 702, argv: ['claude', '--resume', reused], env: env('%32'), cwd: repo },
+    { pid: 703, argv: ['codex', 'resume', main], env: env('%33'), cwd: repo },
+  ]);
+  for (const [pid, start] of [[701, 9429], [702, 5555]]) writeFileSync(join(proc, String(pid), 'stat'), `${pid} (a (b) c) S ${Array(18).fill(0).join(' ')} ${start} 0 0\n`);
+  mkdirSync(join(proc, '703', 'fd'));
+  logs.forEach((p, i) => symlinkSync(p, join(proc, '703', 'fd', String(20 + i))));
+  assert.deepEqual(scanAgents(proc, dir, { home: root, homes: { codex } }).map((p) => p.sessionId), [cleared, reused, main]);
+
+  writeFileSync(join(root, 'recovery.json'), JSON.stringify([[cleared, 'claude'], [main, 'codex']].map(([id, agent]) => ({ id, agent, cwd: repo, task: null, lastPrompt: null, updatedAt: 1 }))));
+  const cfg = { ...parseConfig({ worlds: [{ id: 'web', name: 'Web', repos: [repo] }], claudeProjectsDir: dir }), port: 0 };
+  const app = startServer(cfg, 'j'.repeat(64), {
+    home: root, procRoot: proc, homes: { codex },
+    deps: { repoInfo: async (cwd: string) => ({ repo: cwd, branch: 'main', worktree: false, top: cwd }), branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-repo-a-1' },
+  });
+  await app.listen();
+  try {
+    await app.scan();
+    const st = await (await fetch(`http://127.0.0.1:${(app.server.address() as any).port}/api/state`, { headers: { 'x-aw-token': 'j'.repeat(64) } })).json() as any;
+    assert.deepEqual(st.recoverable, [], 'Resume all would open a second copy of a running session');
+    assert.deepEqual([...app.store.sessions.keys()].sort(), [cleared, reused, main].sort());
   } finally { await app.close(); }
 });
