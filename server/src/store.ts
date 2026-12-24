@@ -116,10 +116,12 @@ export type Session = {
   busyEnd: { at: number; summary: string | null; result: string | null } | null;
   /** How it sat at its prompt when an automatic compaction began there; null when one began mid-turn. */
   resting: Pick<Session, 'state' | 'waitingSince' | 'card' | 'busy' | 'busyEnd' | 'now'> | null;
+  /** The question its card asks. Kept through compaction and a helper's permission prompt, so one question is told and timed once. */
+  ask: { at: number; told: boolean; yours: boolean } | null;
   /** Since your last prompt Claude started background work (a background helper or command, a monitor) that can bring it back. */
   launched: boolean;
 };
-const INTERNAL = ['resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
+const INTERNAL = ['ask', 'resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
 
 export type Deps = {
   repoInfo: (cwd: string) => Promise<RepoInfo>;
@@ -408,7 +410,7 @@ export class Store {
       parent: this.deps.parents?.get(id) ?? prior?.parent ?? null,
       ...(prior?.setup ? { setup: prior.setup } : {}),
       state: 'idle', waitingSince: null, task: null, lastPrompt: null, now: 'Started',
-      log: [], helpers: [], card: null, busy: null, busyEnd: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
+      log: [], helpers: [], card: null, busy: null, busyEnd: null, ask: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
       changes: null, viewed: prior && prior.cwd === cwd ? prior.viewed : {},
       startedAt: t, updatedAt: t,
       pending: [], top: info.top ?? cwd, reviewTop: null, workDir: null, baseSha: info.head ?? null, taskSure: false, catchupSig: null, branchAt: 0, branchTimer: null, model: null, transcriptPath: null, logPath: null, tests: null, testing: new Set(), launched: false, hookAt: t, promptAt: t,
@@ -625,7 +627,7 @@ export class Store {
         const type = p.notification_type;
         if (typeof p.message === 'string') this.log(s, p.message);
         // A dialog is open now, so the plain question before it no longer describes what the terminal waits on
-        if ((type === 'permission_prompt' || type === 'elicitation_dialog') && s.card?.kind === 'asking') s.card = null;
+        if ((type === 'permission_prompt' || type === 'elicitation_dialog') && s.card?.kind === 'asking' && !s.pending.length) s.card = null; // a helper's request (pending) leaves it standing
         if ((type === 'permission_prompt' || type === 'elicitation_dialog' || (type === 'agent_needs_input' && s.busy?.kind !== 'lead')) && s.state !== 'waiting') {
           if (s.busy?.kind === 'lead') s.busy = null; // the dialog replaced its question
           s.state = 'waiting'; s.waitingSince = this.now();
@@ -821,6 +823,7 @@ export class Store {
     // the question is what matters, and it is the last line of the message
     const lines = message.split('\n').map((l) => l.trim()).filter(Boolean);
     s.card = { kind: 'asking', summary: oneLine(lines.at(-1)) };
+    s.ask = { at: this.now(), told: false, yours: false };
     if (s.parent && this.sessions.has(s.parent)) this.askLead(s);
     else this.askUser(s);
     return true;
@@ -829,7 +832,7 @@ export class Store {
   /** A worker's question is its lead's to answer: it waits at its desk, not under Needs you. */
   askLead(s: Session) {
     s.state = 'working'; s.waitingSince = null; s.now = 'Asked its lead';
-    s.busy = { kind: 'lead', since: this.now() };
+    s.busy = { kind: 'lead', since: s.ask?.at ?? this.now() };
   }
 
   /** A question for you: a session without a lead, or a worker whose lead did not answer. */

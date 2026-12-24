@@ -1738,7 +1738,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       retryCompletedChildren(s.id);
     }
   }
-  /** Workers whose current done or asking spell has been handled: id → that state. */
+  /** Workers whose current done spell has been handled: id → that state. */
   const swept = new Map<string, Session['state']>();
   /** Workers whose background work timed out, with their last message, until their lead is told. */
   const timeouts = new Map<string, string | null>();
@@ -1747,9 +1747,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
    * retirement. Tell the lead, once, about a worker waiting on a question or whose background work timed out.
    * The question comes to you when the lead ended, can't be told, or has not answered within LEAD_ANSWERS.
    */
-  const spell = (s: Session): Session['state'] => s.busy?.kind === 'lead' ? 'waiting' : s.state;
   function sweepWorkers() {
-    for (const [id, st] of swept) { const s = store.sessions.get(id); if (!s || spell(s) !== st) swept.delete(id); }
+    for (const [id, st] of swept) if (store.sessions.get(id)?.state !== st) swept.delete(id);
     for (const [id, result] of timeouts) {
       const s = store.sessions.get(id);
       if (!s?.parent || s.state !== 'done') { timeouts.delete(id); continue; }
@@ -1759,20 +1758,22 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (typeof mailbox.send(id, s.parent, text.slice(0, 10_000)) !== 'string') timeouts.delete(id); // else retry next tick
     }
     for (const s of store.sessions.values()) {
-      if (s.busy?.kind === 'lead' && !s.pending.length && (!s.parent || !store.sessions.has(s.parent) || Date.now() - s.busy.since >= LEAD_ANSWERS)) { store.askUser(s); store.push(s); }
+      const lead = s.parent ? store.sessions.get(s.parent) : undefined;
+      const ask = s.card?.kind === 'asking' && !s.pending.length ? s.ask : null;
+      const late = !!ask && Date.now() - ask.at >= LEAD_ANSWERS;
+      if (ask && s.busy?.kind === 'lead' && (!lead || late)) { ask.yours = true; store.askUser(s); store.push(s); }
       if (!s.parent || swept.has(s.id) || completedWorkers.has(s.id) || pendingCompletions.has(s.id)) continue;
       if (s.state === 'done') completedWorkers.set(s.id, { session: s, result: s.card?.kind === 'done' ? s.card.summary : null });
-      else if (spell(s) === 'waiting' && s.card?.kind === 'asking' && !s.pending.length) {
-        const lead = store.sessions.get(s.parent);
-        if (!lead) continue;
+      else if (ask && !ask.told && lead && s.card?.kind === 'asking') {
         // Ordinary mail, not a system notice: it must not stop the lead from ending.
         const sent = mailbox.send(s.id, s.parent, `${label(s)} is waiting for an answer to its question:\n\n${s.card.summary ?? ''}\n\nAnswer with aw_send to ${s.id}.`);
         if (typeof sent === 'string') { // it was not told: yours meanwhile, and try again next tick
           if (s.busy?.kind === 'lead') { store.askUser(s); store.push(s); }
           continue;
         }
-        swept.set(s.id, 'waiting');
-        if (s.state === 'waiting') { store.askLead(s); store.push(s); } // its lead came back after a restart
+        ask.told = true;
+        // Its lead came back after a restart, or could be told after all. One you were already given stays yours.
+        if (s.state === 'waiting' && !ask.yours && !late) { store.askLead(s); store.push(s); }
         store.log(lead, `${label(s)} is waiting on a question: ${s.card.summary ?? ''}`); store.push(lead);
       }
     }

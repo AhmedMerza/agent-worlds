@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Review, Unmanaged } from '../src/types'
 import { applyMessage, newState } from '../src/store'
-import { queue, tiredLevel, routeKey, groupSessions, nextNeedingYou, waitMinutes, buildAnswers, type KeyInfo, drawnSessions, ghostChipText, ghostSession, inboxOrder, meaningful, needSplit, nowText, stateLabel, groupByFolder, dropTarget, reviewView, screenOrder, agentLabel, agentName, otherAgents, openHttp, permissionAsk, permissionDetail, permissionWho, resumePermissionMode, nameOf, roleOf, teamOf } from '../src/logic'
+import { queue, tiredLevel, routeKey, groupSessions, nextNeedingYou, waitMinutes, buildAnswers, type KeyInfo, drawnSessions, ghostChipText, ghostSession, inboxOrder, meaningful, needSplit, nowText, stateLabel, groupByFolder, dropTarget, reviewView, screenOrder, agentLabel, agentName, otherAgents, openHttp, permissionAsk, permissionDetail, permissionWho, resumePermissionMode, nameOf, roleOf, teamOf, leadAsk, chatRows } from '../src/logic'
 import { zoneOf } from '../src/zones'
 import { mk, perm } from './helpers'
 
@@ -284,6 +284,11 @@ describe('asking card', () => {
     expect(startsNeedingYou(mk('w', { state: 'working' }), s)).toBe(false)
     expect(zoneOf(s.state)).toBe('desks')
     expect(stateLabel(s, 5)).toBe('Waiting for its lead')
+    expect(leadAsk(s, { l: mk('l', { label: 'Boss' }) }, 1 + 3 * 60000)).toEqual({ lead: 'Boss', question: asking.summary, min: 3 })
+    expect(leadAsk(mk('x', { state: 'waiting', card: asking }), {}, 5)).toBeNull()
+    expect(chatRows([s])[0].preview).toBe(`To its lead: ${asking.summary}`)
+    const cu = catchupView({ ...s, catchup: { asked: 'a', did: 'b', needs: 'Your decision' }, catchupAt: 1 }, 5)
+    expect([cu.needs, cu.needsFallback]).toEqual([null, 'Nothing from you. It asked its lead.'])
     expect(startsNeedingYou(s, mk('w', { state: 'waiting', card: asking }))).toBe(true)
   })
   it('needs you, ranks with questions after permissions, and is answerable in the GUI', () => {
