@@ -6,6 +6,7 @@ Newest first. Dates are commit dates.
 
 ## 2026-12-24
 - **Leads stand out from their workers.** In Chats and in each room's session list, leads come first, each with its workers folded under it ("5 workers"); a worker that needs you still shows. A lead keeps its badge after its workers are done. **Reports to** (at the top of a lead's chat and terminal, on its card and in its details) puts a lead under another one, which makes them a **Sub-lead** and a **Top lead**; it only changes how they are shown. The top lead wears a crown and a light name tag, other leads a star, and a crowded room no longer hides a lead behind "+5".
+- **A restart no longer offers running sessions as interrupted.** After /clear a Claude session was looked up by the conversation it was started on, and a Codex session with helpers by its newest helper's log, so the banner listed sessions that were still running and Resume all opened a second copy of each. They are now known by the conversation they are in.
 - **A worker's question goes to its lead, not to you.** A worker started by a lead that ended its turn on a question stood at the Help desk and under Needs you, though its lead had already been sent the question. It now stays at its desk as "Waiting for its lead", with no alert. It comes to you when the lead has ended, can't be told, or has not answered for 10 minutes. Permission requests still come to you at once, and `aw_agents` still shows the worker as waiting.
 
 ## 2026-12-12
