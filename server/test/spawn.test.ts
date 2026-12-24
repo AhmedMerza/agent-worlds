@@ -253,13 +253,51 @@ test('a worker that ends on a question tells its lead agent, once per question',
   try {
     const pane = await spawn('ask-worker');
     await hk({ ...ev.stop, last_assistant_message: 'Two ways to do it.\nShould I use A or B?' }, 'ask-worker', pane);
-    assert.equal(server.store.sessions.get('ask-worker')?.state, 'waiting');
+    const w = server.store.sessions.get('ask-worker')!;
+    assert.deepEqual([w.state, w.busy?.kind, w.waitingSince], ['working', 'lead', null], 'its lead answers it, not you');
     await server.deliverMail();
     await server.deliverMail();
+    assert.equal(w.busy?.kind, 'lead');
+    assert.equal(JSON.parse((await call('%80', 'aw_agents')).content[0].text).find((a: any) => a.id === 'ask-worker').state, 'waiting', 'its lead still sees it waiting');
     const inbox = (await call('%80', 'aw_inbox')).content[0].text;
     assert.equal(inbox.match(/waiting for an answer/g)?.length, 1, inbox);
     assert.match(inbox, /Should I use A or B\?/);
     assert.deepEqual(stopped, [], 'a waiting worker is not ended');
+  } finally { await server.close(); }
+});
+
+test("a worker's question comes to you when its lead is silent, gone or can't be told", async () => {
+  const { server, hk, call, spawn } = await workerWorld('aw-spawn-ask-you-');
+  try {
+    const ask = async (id: string) => {
+      const pane = await spawn(id);
+      await hk({ ...ev.stop, last_assistant_message: 'Should I use A or B?' }, id, pane);
+      const s = server.store.sessions.get(id)!;
+      assert.equal(s.busy?.kind, 'lead');
+      return s;
+    };
+    const yours = (s: any) => assert.deepEqual([s.state, s.busy, s.card?.kind, typeof s.waitingSince], ['waiting', null, 'asking', 'number']);
+    // Silent for 10 minutes: yours, and the lead is not told a second time.
+    const slow = await ask('slow-worker');
+    await server.deliverMail();
+    (slow.busy as any).since -= 9 * 60_000;
+    await server.deliverMail();
+    assert.equal(slow.busy?.kind, 'lead', 'not before 10 minutes');
+    (slow.busy as any).since -= 60_000;
+    await server.deliverMail();
+    await server.deliverMail();
+    yours(slow);
+    assert.equal((await call('%80', 'aw_inbox')).content[0].text.match(/waiting for an answer/g)?.length, 1);
+    // The pair traded too many messages: the server refuses the notice, so the lead never hears of it.
+    const capped = await ask('capped-worker');
+    for (let i = 0; i < 60; i++) await call('%80', 'aw_send', { to: 'capped-worker', text: 'x' });
+    await server.deliverMail();
+    yours(capped);
+    // The lead ended.
+    const orphan = await ask('orphan-worker');
+    server.store.remove(server.store.sessions.get('sweep-lead')!);
+    await server.deliverMail();
+    yours(orphan);
   } finally { await server.close(); }
 });
 

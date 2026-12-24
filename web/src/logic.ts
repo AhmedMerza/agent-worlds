@@ -54,6 +54,7 @@ export function stateLabel(s: Session, now: number): string {
   const b = s.busy
   if (s.state !== 'working' || !b) return LABEL[s.state]
   if (b.kind === 'compact') return 'Compacting'
+  if (b.kind === 'lead') return 'Waiting for its lead'
   if (b.tasks) return `${b.tasks} in background`
   return b.nextAt ? `Back in ${Math.max(1, Math.ceil((b.nextAt - now) / 60000))} min` : 'Coming back'
 }

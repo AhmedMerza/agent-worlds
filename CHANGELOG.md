@@ -4,6 +4,9 @@
 
 Newest first. Dates are commit dates.
 
+## 2026-12-24
+- **A worker's question goes to its lead, not to you.** A worker started by a lead that ended its turn on a question stood at the Help desk and under Needs you, though its lead had already been sent the question. It now stays at its desk as "Waiting for its lead", with no alert. It comes to you when the lead has ended, can't be told, or has not answered for 10 minutes. Permission requests still come to you at once, and `aw_agents` still shows the worker as waiting.
+
 ## 2026-12-12
 - README: how to set up a lead that runs for days (skills, coordination folder, watchdog), and how to set up a second machine the same way.
 - **Mail reaches a session whose last message was a question.** A turn ending in "?" left the session under Needs you, and mail from its workers was never announced until you answered: a lead that asked one question stopped for the night. It is now told after 2 minutes, the time you may need to type an answer. A permission prompt or dialog is still never typed into.

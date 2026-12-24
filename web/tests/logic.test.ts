@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Review, Unmanaged } from '../src/types'
 import { applyMessage, newState } from '../src/store'
 import { queue, tiredLevel, routeKey, groupSessions, nextNeedingYou, waitMinutes, buildAnswers, type KeyInfo, drawnSessions, ghostChipText, ghostSession, inboxOrder, meaningful, needSplit, nowText, stateLabel, groupByFolder, dropTarget, reviewView, screenOrder, agentLabel, agentName, otherAgents, openHttp, permissionAsk, permissionDetail, permissionWho, resumePermissionMode, nameOf, roleOf, teamOf } from '../src/logic'
+import { zoneOf } from '../src/zones'
 import { mk, perm } from './helpers'
 
 describe('queue', () => {
@@ -277,6 +278,14 @@ describe('ghosts', () => {
 })
 
 describe('asking card', () => {
+  it("a worker's question to its lead is not yours until its lead stays silent", () => {
+    const s = mk('w', { state: 'working', parent: 'l', busy: { kind: 'lead', since: 1 }, card: asking })
+    expect(queue([s])).toEqual([])
+    expect(startsNeedingYou(mk('w', { state: 'working' }), s)).toBe(false)
+    expect(zoneOf(s.state)).toBe('desks')
+    expect(stateLabel(s, 5)).toBe('Waiting for its lead')
+    expect(startsNeedingYou(s, mk('w', { state: 'waiting', card: asking }))).toBe(true)
+  })
   it('needs you, ranks with questions after permissions, and is answerable in the GUI', () => {
     const q = queue([mk('d', { state: 'done', card: doneCard, waitingSince: 1 }), mk('k', { state: 'waiting', card: asking, waitingSince: 5 }), mk('p', { state: 'waiting', card: permCard, waitingSince: 9 })])
     expect(q.map((s) => s.id)).toEqual(['p', 'k'])
