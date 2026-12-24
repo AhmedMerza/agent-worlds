@@ -644,7 +644,9 @@ test('ended: a remote branch rewritten without the commit, or an unreachable rem
   const f = await fixture(); f.change({ state: 'open' }); await record(f);
   git(f.remote, 'update-ref', `refs/heads/${f.branch}`, git(f.repo, 'rev-parse', 'main'));
   assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false);
-  git(f.remote, 'update-ref', `refs/heads/${f.branch}`, f.head); git(f.repo, 'remote', 'set-url', 'origin', join(f.root, 'absent.git'));
+  git(f.remote, 'update-ref', `refs/heads/${f.branch}`, f.head);
+  git(f.repo, 'fetch', '-q', 'origin'); // or no tracking ref holds the commit, and the remote is never asked
+  git(f.repo, 'remote', 'set-url', 'origin', join(f.root, 'absent.git'));
   assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false); assert.ok(existsSync(f.dir));
 });
 test('ended: one unreachable remote does not hide the one that holds the commit', async () => {
