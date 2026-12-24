@@ -203,7 +203,8 @@ export const control = {
   rotate(): Buffer { return Buffer.from([11]); },
 };
 
-export type ScreenOptions = { maxSize: number; bitRate: number; control: boolean };
+/** keyFrames: ask for a key frame every 2 s. Some phones' encoders crash when asked, see attachScreen. */
+export type ScreenOptions = { maxSize: number; bitRate: number; control: boolean; keyFrames: boolean };
 
 /** One live screen: pushes the server, opens the adb tunnel, runs it, and emits VideoEvents until stop(). */
 export class Screen extends EventEmitter {
@@ -213,6 +214,8 @@ export class Screen extends EventEmitter {
   private port: string | null = null;
   private remoteJar: string | null = null;
   private started = false;
+  /** A picture arrived: this phone's encoder works with these options. */
+  pictured = false;
   private stopped = false;
   private log = '';
   private adb: string; private serial: string; private jar: string; private o: ScreenOptions;
@@ -232,8 +235,8 @@ export class Screen extends EventEmitter {
     const args = [
       `scid=${scid}`, 'log_level=info', 'tunnel_forward=true', 'audio=false', `control=${this.o.control}`,
       'video_codec=h264', `max_size=${this.o.maxSize}`, `video_bit_rate=${this.o.bitRate}`, 'max_fps=30',
-      // A key frame every 2 s, so a viewer that dropped frames on a slow link recovers quickly.
-      'video_codec_options=i-frame-interval:int=2',
+      // A key frame every 2 s (scrcpy's own is 10), so a viewer that dropped frames on a slow link recovers quickly.
+      ...(this.o.keyFrames ? ['video_codec_options=i-frame-interval:int=2'] : []),
       // Never change the phone's state: no screen-on at start, no clipboard sync; the pushed file is removed at exit.
       'power_on=false', 'clipboard_autosync=false', 'cleanup=true',
     ];
@@ -246,7 +249,7 @@ export class Screen extends EventEmitter {
     this.video = await this.firstSocket();
     this.started = true; // the phone's server is running: it removes its own file when it exits
     if (this.stopped) return this.cleanup();
-    this.video.on('data', (b: Buffer) => { for (const e of parser.push(b)) this.emit('video', e); });
+    this.video.on('data', (b: Buffer) => { for (const e of parser.push(b)) { if (e.kind === 'packet' && !e.config) this.pictured = true; this.emit('video', e); } });
     this.video.once('close', () => this.end(this.lastError() ?? 'the screen connection closed'));
     this.video.on('error', () => {});
     this.video.resume();

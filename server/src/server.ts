@@ -561,6 +561,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const watching = new Map<string, WebSocket>();
   /** Every running screen, so shutdown can end the phones' servers and adb forwards. */
   const liveScreens = new Set<Screen>();
+  /** Phones whose screen only works at scrcpy's own key frame interval, so the next open skips the failed try. */
+  const ownInterval = new Set<string>();
   let installed: string | null = null;
   const cloudflared = () => installed ?? (opts.cloudflared !== undefined ? opts.cloudflared : findCloudflared());
   /**
@@ -1478,25 +1480,35 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       else if (m.t === 'back') { screen.send(control.back(ACTION.down)); screen.send(control.back(ACTION.up)); }
       else if (m.t === 'rotate') screen.send(control.rotate());
     };
-    try {
-      const jar = opts.scrcpyServer ?? await scrcpyServer(opts.home ?? homeDir());
-      if (ws.readyState !== ws.OPEN) return;
-      screen = new Screen(adb, serial, jar, { maxSize: remote ? 1024 : 1920, bitRate: remote ? 3_000_000 : 8_000_000, control: ctl });
-      const s = screen;
+    const run = async (jar: string, keyFrames: boolean) => {
+      const s = screen = new Screen(adb, serial, jar, { maxSize: remote ? 1024 : 1920, bitRate: remote ? 3_000_000 : 8_000_000, control: ctl, keyFrames });
       liveScreens.add(s);
-      s.once('end', () => liveScreens.delete(s));
-      screen.on('end', (reason: string | null) => { if (reason) fail(reason); else if (ws.readyState === ws.OPEN) ws.close(1000); });
-      screen.on('video', (e: VideoEvent) => {
+      s.on('end', (reason: string | null) => {
+        liveScreens.delete(s);
+        // Samsung's Android 12 (SM-A137F) crashes in its encoder setup when a key frame interval is asked for. Without
+        // it the screen works, but a link that fell behind waits up to 10 s for the next key frame instead of 2.
+        if (reason && keyFrames && !s.pictured && ws.readyState === ws.OPEN) return void run(jar, false);
+        if (reason) fail(reason); else if (ws.readyState === ws.OPEN) ws.close(1000);
+      });
+      s.on('video', (e: VideoEvent) => {
         if (ws.readyState !== ws.OPEN) return;
         if (e.kind === 'meta') return ws.send(JSON.stringify({ type: 'meta', name: e.name, codec: e.codec, control: ctl, remote }));
         if (e.kind === 'size') { size = { width: e.width, height: e.height }; return ws.send(JSON.stringify({ type: 'size', ...size })); }
-        // Falling behind: skip frames until the next key frame (every 2 s) instead of building a queue.
+        if (!keyFrames && !e.config) ownInterval.add(serial);
+        // Falling behind: skip frames until the next key frame instead of building a queue.
         if (!e.config && (ws.bufferedAmount > 512 * 1024 || (behind && !e.key))) { behind = true; return; }
         if (e.key) behind = false;
         ws.send(Buffer.concat([Buffer.from([(e.config ? 1 : 0) | (e.key ? 2 : 0)]), e.data]));
       });
-      await screen.start();
-    } catch (e) { screen?.stop(); fail((e as Error).message); }
+      try { await s.start(); } catch (e) {
+        if (screen !== s) return; // it ended and the second try took over
+        s.stop(); fail((e as Error).message);
+      }
+    };
+    try {
+      const jar = opts.scrcpyServer ?? await scrcpyServer(opts.home ?? homeDir());
+      if (ws.readyState === ws.OPEN) await run(jar, !ownInterval.has(serial));
+    } catch (e) { fail((e as Error).message); }
   }
   /**
    * The agents leads may start, most preferred first, with their allowed models ([] for any), installed ones only.
