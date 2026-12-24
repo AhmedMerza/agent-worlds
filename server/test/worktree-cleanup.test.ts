@@ -577,6 +577,8 @@ test('ended: an unpushed commit keeps it', async () => {
   const f = await fixture(); f.change({ state: 'open' }); await record(f);
   writeFileSync(join(f.dir, 'file'), 'local'); git(f.dir, 'commit', '-am', 'local');
   assert.deepEqual(await f.cleaner.removeEnded(f.dir, [0]), { dir: f.dir, removed: false, reason: 'Its last commits were not found on any remote' });
+  f.change({ state: 'merged' }); // merged, but at the commit before this one
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false);
   f.offline(); assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.reason, 'Its last commits were not found on any remote');
   assert.ok(existsSync(f.dir));
 });
@@ -606,11 +608,14 @@ test('ended: waits for the agent to quit, and keeps the checkout while something
   const f = await fixture(); await record(f);
   mkdirSync(join(f.proc, '123')); symlinkSync(f.dir, join(f.proc, '123', 'cwd'));
   assert.equal((await f.cleaner.removeEnded(f.dir, [0, 0]))!.reason, 'In use by a session, run or process');
-  setTimeout(() => rmSync(join(f.proc, '123'), { recursive: true }), 50);
-  assert.equal((await f.cleaner.removeEnded(f.dir, [0, 500]))!.removed, true);
+  // The agent quits right after the first try saw it.
+  const remove = f.cleaner.remove.bind(f.cleaner); let tries = 0;
+  f.cleaner.remove = async (...a) => { const r = await remove(...a); if (++tries === 1) rmSync(join(f.proc, '123'), { recursive: true }); return r; };
+  assert.deepEqual(await f.cleaner.removeEnded(f.dir, [0, 0, 0]), { dir: f.dir, removed: true, reason: null });
+  assert.equal(tries, 2, 'stops at the first answer that is not "in use"');
 });
 
-for (const pushed of [true, false]) test(`End session ${pushed ? 'deletes a pushed' : 'keeps an unpushed'} worktree and says so`, async () => {
+for (const pushed of [true, false]) test(`End session ${pushed ? 'deletes a pushed' : 'keeps an unpushed'} worktree and says so`, { timeout: 60_000 }, async () => {
   const { startServer } = await import('../src/server.ts');
   const { parseConfig } = await import('../src/config.ts');
   const { WebSocket } = await import('ws');
@@ -633,4 +638,43 @@ for (const pushed of [true, false]) test(`End session ${pushed ? 'deletes a push
     assert.match(await toast, pushed ? /^Deleted the worktree aw-test/ : /^Kept the worktree aw-test: /);
     assert.equal(existsSync(f.dir), !pushed);
   } finally { ws.terminate(); await app.close(); }
+});
+
+test('ended: a remote branch rewritten without the commit, or an unreachable remote, keeps it', async () => {
+  const f = await fixture(); f.change({ state: 'open' }); await record(f);
+  git(f.remote, 'update-ref', `refs/heads/${f.branch}`, git(f.repo, 'rev-parse', 'main'));
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false);
+  git(f.remote, 'update-ref', `refs/heads/${f.branch}`, f.head); git(f.repo, 'remote', 'set-url', 'origin', join(f.root, 'absent.git'));
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, false); assert.ok(existsSync(f.dir));
+});
+test('ended: one unreachable remote does not hide the one that holds the commit', async () => {
+  const f = await fixture(); f.change({ state: 'open' }); await record(f);
+  git(f.repo, 'remote', 'add', 'zfork', f.remote); git(f.repo, 'fetch', '-q', 'zfork'); git(f.repo, 'remote', 'set-url', 'origin', join(f.root, 'absent.git'));
+  assert.equal((await f.cleaner.removeEnded(f.dir, [0]))!.removed, true);
+});
+test('ended in a subfolder: a conversation resumable at the top of the worktree keeps it and its Resume offer', async () => {
+  const f = await fixture(); await record(f);
+  const cleaner = new WorktreeCleanup({ home: f.home, repos: () => [f.repo], liveDirs: () => [], procRoot: f.proc, resumableDirs: () => f.recovery.list().map((r) => r.cwd), onRemoved: (d) => f.recovery.dropFolder(d) });
+  assert.equal((await cleaner.removeEnded(join(f.dir, 'sub'), [0]))!.reason, 'Another conversation in it can still be resumed');
+  assert.ok(existsSync(f.dir)); assert.equal(f.recovery.list().length, 1);
+  f.recovery.delete('old-session');
+  assert.equal((await cleaner.removeEnded(join(f.dir, 'sub'), [0]))!.removed, true);
+});
+test('a git process that refuses to be read, known by its name, keeps the local branch', { skip: process.getuid?.() === 0 }, async () => {
+  const f = await fixture(), pid = join(f.proc, '123');
+  const cleaner = racingCleaner(f, (step) => {
+    if (step !== 'beforeBranchDelete') return;
+    mkdirSync(pid); writeFileSync(join(pid, 'maps'), ''); chmodSync(join(pid, 'maps'), 0); writeFileSync(join(pid, 'comm'), 'git\n');
+  });
+  assert.equal((await cleaner.remove(f.dir)).removed, true);
+  assert.equal(git(f.repo, 'rev-parse', f.branch), f.head);
+});
+test('sweep asks the forge about an unmerged checkout once a day, and again at once when its head moves', async () => {
+  const f = await fixture(); let asks = 0, now = f.now;
+  const cleaner = new WorktreeCleanup({ home: f.home, repos: () => [f.repo], liveDirs: () => [], procRoot: f.proc, now: () => now,
+    forge: async () => { asks++; return { state: 'open', headSha: f.head, mergedAt: null, url: 'https://example.com/pr/1' }; } });
+  await cleaner.sweep(); await cleaner.sweep(); assert.equal(asks, 1);
+  now += 24 * 3600_000; await cleaner.sweep(); assert.equal(asks, 2);
+  writeFileSync(join(f.dir, 'file'), 'more'); git(f.dir, 'commit', '-am', 'more'); await cleaner.sweep(); assert.equal(asks, 3);
+  assert.equal((await cleaner.remove(f.dir)).removed, false); assert.equal(asks, 4, 'a click always asks');
 });

@@ -391,6 +391,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const cleanup = new WorktreeCleanup({ home, repos: allRepos, procRoot: opts.procRoot, forge: opts.cleanupForge,
     liveDirs: () => [...store.sessions.values()].map((s) => s.cwd)
       .concat([...runs.values()].filter((r) => ['running', 'waiting'].includes(r.status)).flatMap((r) => r.dir ? [r.dir] : [])),
+    resumableDirs: () => recovery.list().map((r) => r.cwd),
     onRemoved: (dir) => { recovery.dropFolder(dir); pushRecoverable(); },
   });
   const createSession = opts.createSession ?? sys.createSession;
@@ -1884,19 +1885,22 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     pushRecoverable();
   }
   /** An ended session's worktree goes with it when nothing in it would be lost; a toast says which. Not after a crash, restart or /exit. */
-  const cleaningEnded = new Set<string>();
+  const cleaningEnded = new Map<string, boolean>(); // folder -> another session there ended meanwhile
   async function cleanEnded(cwd: string) {
-    if (closing || cleaningEnded.has(cwd)) return;
-    // Another conversation there is still offered for Resume.
-    if (recovery.list().some((r) => r.cwd === cwd || r.cwd.startsWith(cwd + '/'))) return;
-    cleaningEnded.add(cwd);
+    if (closing) return;
+    if (cleaningEnded.has(cwd)) { cleaningEnded.set(cwd, true); return; }
+    cleaningEnded.set(cwd, false);
     try {
       const r = await cleanup.removeEnded(cwd, opts.endedWaits);
-      if (!r || closing) return;
-      if (!r.removed) console.warn('[agent-worlds] kept ended worktree', r.dir, r.reason);
-      broadcast({ type: 'toast', text: r.removed ? `Deleted the worktree ${basename(r.dir)}: nothing in it was unsaved.` : `Kept the worktree ${basename(r.dir)}: ${r.reason}.` });
+      if (!r || closing || cleaningEnded.get(cwd)) return;
+      if (r.reason) console.warn(`[agent-worlds] ${r.removed ? 'deleted' : 'kept'} ended worktree`, r.dir, r.reason);
+      broadcast({ type: 'toast', text: r.removed ? `Deleted the worktree ${basename(r.dir)}: ${r.reason ?? 'nothing in it was unsaved'}.` : `Kept the worktree ${basename(r.dir)}: ${r.reason}.` });
     } catch (e) { console.error('[agent-worlds] worktree cleanup failed', e); }
-    finally { cleaningEnded.delete(cwd); }
+    finally {
+      const again = cleaningEnded.get(cwd);
+      cleaningEnded.delete(cwd);
+      if (again) void cleanEnded(cwd);
+    }
   }
   /** Quits a session's agent and closes its terminal; its card goes. Null when done, else why not. */
   async function endSession(s: Session, discardUnreadResults = false): Promise<string | null> {

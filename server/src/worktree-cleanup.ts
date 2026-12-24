@@ -6,16 +6,21 @@ import { execFile } from './child.ts';
 import { branchChange, type ForgeLookup } from './forge.ts';
 
 const run = promisify(execFile);
-const git = async (repo: string, ...args: string[]) => (await run('git', ['-C', repo, ...args], {
-  timeout: 15_000, maxBuffer: 4 << 20,
+const gitFor = async (timeout: number, repo: string, ...args: string[]) => (await run('git', ['-C', repo, ...args], {
+  timeout, maxBuffer: 4 << 20,
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
 })).stdout.trimEnd();
+const git = (repo: string, ...args: string[]) => gitFor(15_000, repo, ...args);
+/** Deleting a big checkout on a busy disk takes minutes, and a git killed halfway leaves half a checkout. */
+const REMOVE_TIMEOUT_MS = 10 * 60_000;
+/** The merge must be three days old anyway: asking the forge about each idle checkout once a day is enough. */
+const FORGE_RECHECK = 24 * 3600_000;
 const inside = (path: string, parent: string) => path === parent || path.startsWith(parent + sep);
 export const CLEANUP_DELAY = 3 * 24 * 3600_000;
 const IN_USE = 'In use by a session, run or process';
 export type WorktreeRecord = { session: string; repo: string; dir: string; branch: string; baseSha: string; createdAt: number; removedAt?: number };
 export type WorktreeRow = { repo: string; dir: string; branch: string | null; head: string; owned: boolean; bytes: number | null; ageMs: number; live: boolean | null; reason: string | null; url?: string };
-export type CleanupOptions = { home: string; repos: () => string[]; liveDirs: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
+export type CleanupOptions = { home: string; repos: () => string[]; liveDirs: () => string[]; /** Folders of conversations still offered for Resume: ending another session there keeps them. */ resumableDirs?: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
 
 type CleanupJournal = {
   id: string; repo: string; dir: string; quarantine: string; branch: string; head: string;
@@ -164,6 +169,7 @@ async function size(dir: string): Promise<number | null> {
 export class WorktreeCleanup {
   private lock: Promise<unknown> = Promise.resolve();
   private opts: CleanupOptions;
+  private asked = new Map<string, { head: string; at: number }>();
   constructor(opts: CleanupOptions) { this.opts = opts; }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.lock.then(fn, fn); this.lock = next.catch(() => {}); return next;
@@ -269,9 +275,9 @@ export class WorktreeCleanup {
     }
     return out;
   }
-  private async candidates(): Promise<WorktreeRow[]> {
+  private async candidates(only?: string): Promise<WorktreeRow[]> {
     const records = await this.records(), rows: WorktreeRow[] = [];
-    for (const repo of new Set([...this.opts.repos(), ...records.filter((r) => !r.removedAt).map((r) => r.repo)])) {
+    for (const repo of only ? [only] : new Set([...this.opts.repos(), ...records.filter((r) => !r.removedAt).map((r) => r.repo)])) {
       try {
         const canonical = await realpath(repo);
         if (canonical !== resolve(repo)) continue;
@@ -316,6 +322,7 @@ export class WorktreeCleanup {
         return keep(merged?.change?.state === 'merged' && merged.change.headSha === row.head ? null : 'Its last commits were not found on any remote');
       }
       const { remotes, target, change } = await this.forgeChange(row);
+      this.asked.set(row.dir, { head: row.head, at: this.opts.now?.() ?? Date.now() });
       if (!target) return keep('No forge remote');
       if (!change) return keep('Cannot verify a unique forge change');
       row.url = change.url;
@@ -394,20 +401,21 @@ export class WorktreeCleanup {
     // Agents take a moment to quit after their terminal closes.
     for (const wait of waits) {
       await new Promise((ok) => setTimeout(ok, wait));
-      result = await this.remove(record.dir, false, record);
+      result = await this.remove(record.dir, false, { ended: record, repo: record.repo });
       if (result.reason !== IN_USE) break;
     }
     return { dir: record.dir, ...result };
   }
   /** `scan` is one earlier look at the processes, enough to rule a folder OUT; removal itself always looks again.
-   * `ended` is the creation record of a session just ended. */
-  remove(dir: string, explicit = false, ended?: WorktreeRecord, scan?: ProcessScan | null): Promise<{ removed: boolean; reason: string | null }> {
+   * `ended` is the creation record of a session just ended. `repo` saves listing every other repo. */
+  remove(dir: string, explicit = false, { ended, scan, repo }: { ended?: WorktreeRecord; scan?: ProcessScan | null; repo?: string } = {}): Promise<{ removed: boolean; reason: string | null }> {
     return this.serial(async () => {
+      if (ended && this.opts.resumableDirs?.().some((d) => inside(d, dir))) return { removed: false, reason: 'Another conversation in it can still be resumed' };
       await this.reconcilePending();
       const pending = await this.journals();
       if (pending.some((j) => j.dir === dir || j.quarantine === dir))
         return { removed: false, reason: 'Cleanup recovery pending; refresh the worktree list for the retained location and recovery SHA' };
-      const row = (await this.candidates()).find((r) => r.dir === dir);
+      const row = (await this.candidates(repo)).find((r) => r.dir === dir);
       if (!row) return { removed: false, reason: 'Not a registered linked worktree' };
       if (pending.some((j) => j.repo === row.repo && j.branch === row.branch)) return { removed: false, reason: 'Cleanup recovery pending for this branch' };
       if (!row.owned && !explicit && !ended) return { removed: false, reason: 'Not an Agent Worlds worktree; explicit removal required' };
@@ -446,7 +454,7 @@ export class WorktreeCleanup {
         const moved = join(staging, 'checkout');
         journal = { id: randomUUID(), repo: row.repo, dir, quarantine: moved, branch: row.branch!, head: row.head, phase: 'checkout' };
         await this.saveJournal(journal);
-        await git(row.repo, 'worktree', 'move', '--', dir, moved); // Same filesystem; NEVER --force.
+        await gitFor(REMOVE_TIMEOUT_MS, row.repo, 'worktree', 'move', '--', dir, moved); // Same filesystem; NEVER --force.
         quarantine = moved;
         await this.opts.step?.('afterQuarantine', moved);
         // Writers using the original pathname can now only create a separate folder.
@@ -458,7 +466,7 @@ export class WorktreeCleanup {
           await restore();
           return { removed: false, reason: final.reason ?? 'Worktree changed during checks' };
         }
-        await git(row.repo, 'worktree', 'remove', '--', moved); // NEVER --force
+        await gitFor(REMOVE_TIMEOUT_MS, row.repo, 'worktree', 'remove', '--', moved); // NEVER --force
         quarantine = undefined;
         await this.markRemoved(journal);
         let note: string | null = null;
@@ -529,7 +537,13 @@ export class WorktreeCleanup {
     const results = [];
     // One look at the processes rules out the busy folders; a look per folder took 3 s each, 40 minutes a sweep.
     const scan = await scanProcesses(this.opts.procRoot);
-    for (const row of rows) if (row.owned) results.push({ dir: row.dir, ...await this.remove(row.dir, false, undefined, scan) });
+    const now = this.opts.now?.() ?? Date.now();
+    for (const row of rows) {
+      const asked = this.asked.get(row.dir);
+      if (!row.owned || (asked?.head === row.head && now - asked.at < FORGE_RECHECK)) continue;
+      const busy = this.opts.liveDirs().some((d) => inside(d, row.dir)) || await processUse(row.dir, this.opts.procRoot, scan);
+      results.push({ dir: row.dir, ...busy ? { removed: false, reason: IN_USE } : await this.remove(row.dir, false, { scan, repo: row.repo }) });
+    }
     return results;
   }
 }

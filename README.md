@@ -210,7 +210,7 @@ a live run or a conversation still offered for Resume uses the folder.
 
 **Every hour**, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
 exact HEAD at least three days ago, with their commits pushed. A source branch deleted by the forge
-after merge is fine; an unreachable forge or remote is not.
+after merge is fine; an unreachable forge or remote is not. It asks about each idle checkout once a day.
 
 Both keep a checkout that has uncommitted or untracked files, run/handoff data in `.aw/`, hidden
 tracked-file flags, another checkout of the same branch, a process still using it, or any failed check.
