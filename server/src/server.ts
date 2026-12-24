@@ -1237,7 +1237,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (!s.tmux) return send(res, 409, { error: 'only a session running in tmux can be restarted' });
       if (s.agent !== 'claude') return send(res, 409, { error: `only a Claude Code session can be restarted, not ${AGENTS[s.agent].name}` });
       const body = await readBody(req).catch(() => ({} as Record<string, unknown>));
-      if (s.state === 'working' && body.force !== true) return send(res, 409, { error: 'it is in the middle of a turn: restarting stops that turn', working: true });
+      if (s.state === 'working' && s.busy?.kind !== 'lead' && body.force !== true) return send(res, 409, { error: 'it is in the middle of a turn: restarting stops that turn', working: true });
       const proc = scanClaude(opts.procRoot ?? '/proc', cfg.claudeProjectsDir).find((p) => p.pane === s.tmux!.pane);
       if (!proc?.argv) return send(res, 409, { error: 'its claude process was not found' });
       const err = await (opts.restartClaude ?? sys.restartClaude)(s.tmux.pane, s.id, proc.cwd, proc.argv, proc.managedHome);
