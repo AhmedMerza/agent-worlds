@@ -23,8 +23,8 @@ type Card =
   | { kind: 'asking'; summary: string | null }
   | { kind: 'error'; summary: string };
 
-/** Busy, but not needing you: compacting, or the turn ended while background work runs on. State stays 'working'. */
-type Busy = null | { kind: 'compact' } | { kind: 'background'; tasks: number; nextAt: number | null };
+/** Busy, but not needing you: compacting, the turn ended while background work runs on, or a worker asked its lead. State stays 'working'. */
+type Busy = null | { kind: 'compact' } | { kind: 'lead'; since: number } | { kind: 'background'; tasks: number; nextAt: number | null };
 
 /** No word from background work for this long: the session is shown as done after all. */
 const BUSY_TTL = 30 * 60_000;
@@ -116,10 +116,12 @@ export type Session = {
   busyEnd: { at: number; summary: string | null; result: string | null } | null;
   /** How it sat at its prompt when an automatic compaction began there; null when one began mid-turn. */
   resting: Pick<Session, 'state' | 'waitingSince' | 'card' | 'busy' | 'busyEnd' | 'now'> | null;
+  /** The question its card asks. Kept through compaction and a helper's permission prompt, so one question is told and timed once. */
+  ask: { at: number; told: boolean; yours: boolean } | null;
   /** Since your last prompt Claude started background work (a background helper or command, a monitor) that can bring it back. */
   launched: boolean;
 };
-const INTERNAL = ['resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
+const INTERNAL = ['ask', 'resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
 
 export type Deps = {
   repoInfo: (cwd: string) => Promise<RepoInfo>;
@@ -408,7 +410,7 @@ export class Store {
       parent: this.deps.parents?.get(id) ?? prior?.parent ?? null,
       ...(prior?.setup ? { setup: prior.setup } : {}),
       state: 'idle', waitingSince: null, task: null, lastPrompt: null, now: 'Started',
-      log: [], helpers: [], card: null, busy: null, busyEnd: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
+      log: [], helpers: [], card: null, busy: null, busyEnd: null, ask: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
       changes: null, viewed: prior && prior.cwd === cwd ? prior.viewed : {},
       startedAt: t, updatedAt: t,
       pending: [], top: info.top ?? cwd, reviewTop: null, workDir: null, baseSha: info.head ?? null, taskSure: false, catchupSig: null, branchAt: 0, branchTimer: null, model: null, transcriptPath: null, logPath: null, tests: null, testing: new Set(), launched: false, hookAt: t, promptAt: t,
@@ -625,8 +627,9 @@ export class Store {
         const type = p.notification_type;
         if (typeof p.message === 'string') this.log(s, p.message);
         // A dialog is open now, so the plain question before it no longer describes what the terminal waits on
-        if ((type === 'permission_prompt' || type === 'elicitation_dialog') && s.card?.kind === 'asking') s.card = null;
-        if ((type === 'permission_prompt' || type === 'elicitation_dialog' || type === 'agent_needs_input') && s.state !== 'waiting') {
+        if ((type === 'permission_prompt' || type === 'elicitation_dialog') && s.card?.kind === 'asking' && !s.pending.length) s.card = null; // a helper's request (pending) leaves it standing
+        if ((type === 'permission_prompt' || type === 'elicitation_dialog' || (type === 'agent_needs_input' && s.busy?.kind !== 'lead')) && s.state !== 'waiting') {
+          if (s.busy?.kind === 'lead') s.busy = null; // the dialog replaced its question
           s.state = 'waiting'; s.waitingSince = this.now();
           if (typeof p.message === 'string') s.now = oneLine(p.message, 120) ?? s.now;
         }
@@ -675,7 +678,7 @@ export class Store {
         break;
       case 'PreCompact':
         // Claude also compacts by itself while idle at its prompt ("idleCompaction"): no turn follows to set the state again.
-        s.resting = p.trigger === 'auto' && (['idle', 'done', 'error', 'waiting'].includes(s.state) || s.busy?.kind === 'background')
+        s.resting = p.trigger === 'auto' && (['idle', 'done', 'error', 'waiting'].includes(s.state) || s.busy?.kind === 'background' || s.busy?.kind === 'lead')
           ? { state: s.state, waitingSince: s.waitingSince, card: s.card, busy: s.busy, busyEnd: s.busyEnd, now: s.now } : null;
         s.state = 'working'; s.waitingSince = null; s.card = null; s.now = 'Compacting…';
         s.busy = { kind: 'compact' }; s.busyEnd = null;
@@ -684,7 +687,10 @@ export class Store {
         if (s.busy?.kind !== 'compact') break;
         s.busy = null; s.now = 'Compacted';
         // /compact by hand returns to the prompt; an automatic one carries on with the turn, or goes back to how it sat idle
-        if (s.resting) { Object.assign(s, s.resting); s.resting = null; break; }
+        if (s.resting) { // a request that arrived meanwhile still waits for you
+          Object.assign(s, s.resting, s.pending.length ? { state: 'waiting', waitingSince: s.waitingSince ?? this.now() } : {});
+          s.resting = null; break;
+        }
         if (p.trigger === 'manual') this.afterPending(s, 'idle');
         break;
       case 'StopFailure': {
@@ -771,7 +777,7 @@ export class Store {
       this.settle(s!, p!, hookOut(decision));
       this.log(s!, scope === 'once' ? 'Allowed' : `Always allowed (${scope}): ${rule}`);
     }
-    this.afterPending(s!, 'working');
+    this.afterPending(s!, this.ended(s!) ?? 'working');
     this.push(s!);
     return null;
   }
@@ -791,7 +797,7 @@ export class Store {
     }
     this.settle(s!, p!, hookOut({ behavior: 'allow', updatedInput: { ...p!.input, answers: clean } }));
     this.log(s!, 'Answered a question');
-    this.afterPending(s!, 'working');
+    this.afterPending(s!, this.ended(s!) ?? 'working');
     this.push(s!);
     return null;
   }
@@ -817,11 +823,32 @@ export class Store {
   /** A turn that ended on a question leaves the session waiting for an answer, not finished. */
   private asked(s: Session, message: unknown) {
     if (typeof message !== 'string' || !message.trim().endsWith('?')) return false;
-    s.state = 'waiting'; s.waitingSince ??= this.now(); s.now = 'Asked you a question';
     // the question is what matters, and it is the last line of the message
     const lines = message.split('\n').map((l) => l.trim()).filter(Boolean);
     s.card = { kind: 'asking', summary: oneLine(lines.at(-1)) };
+    s.ask = { at: this.now(), told: false, yours: false };
+    if (s.parent && this.sessions.has(s.parent)) this.askLead(s);
+    else this.askUser(s);
     return true;
+  }
+
+  /** When its question was really asked, for one read back from its log after a restart: its lead gets no second 10 minutes. */
+  askedAt(s: Session, at: number) {
+    if (!s.ask || s.card?.kind !== 'asking' || !(at < s.ask.at)) return;
+    s.ask.at = at;
+    if (s.busy?.kind === 'lead') s.busy.since = at; else s.waitingSince = at;
+  }
+
+  /** A worker's question is its lead's to answer: it waits at its desk, not under Needs you. */
+  askLead(s: Session) {
+    s.state = 'working'; s.waitingSince = null; s.now = 'Asked its lead';
+    s.busy = { kind: 'lead', since: s.ask?.at ?? this.now() };
+  }
+
+  /** A question for you: a session without a lead, or a worker whose lead did not answer. */
+  askUser(s: Session) {
+    s.state = 'waiting'; s.waitingSince ??= s.busy?.kind === 'lead' ? s.busy.since : this.now(); s.now = 'Asked you a question';
+    if (s.busy?.kind === 'lead') s.busy = null;
   }
 
   /** A finished turn: waiting if it ended on a question, else done with its last message (true). */

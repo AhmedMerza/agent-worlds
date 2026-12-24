@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { copySetupFiles, runSetup, setupCommands, setupOptions } from '../src/worktree-setup.ts';
 import { createSession } from '../src/sys.ts';
@@ -312,4 +312,31 @@ test('agent starts after setup failure and timeout with unchanged native argumen
     try { tmux('kill-server'); } catch { /* no test server */ }
     process.env.PATH = path;
   }
+});
+
+test("a worker's old question is yours at once after a restart, not its lead's for another 10 minutes", async () => {
+  const { dir } = repo(), home = tmp(), procRoot = tmp(), projects = tmp();
+  const lead = 'bbbbbbbb-1111-4111-8111-111111111111', worker = 'cccccccc-1111-4111-8111-111111111111';
+  mkdirSync(join(projects, 'p'));
+  [lead, worker].forEach((id, i) => {
+    const proc = join(procRoot, String(2000 + i)); mkdirSync(proc);
+    writeFileSync(join(proc, 'cmdline'), `claude\0--resume\0${id}\0`);
+    writeFileSync(join(proc, 'environ'), `AGENT_WORLDS_HOME=${home}\0TMUX_PANE=%${95 + i}\0`);
+    symlinkSync(dir, join(proc, 'cwd'));
+    const log = join(projects, 'p', `${id}.jsonl`), at = Date.now() / 1000 - 30 * 60;
+    writeFileSync(log, [{ type: 'user', cwd: dir, sessionId: id, message: { role: 'user', content: 'go' } },
+      { type: 'assistant', cwd: dir, sessionId: id, message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: i ? 'A or B?' : 'Started it.' }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+    utimesSync(log, at, at);
+  });
+  writeFileSync(join(home, 'parents.json'), JSON.stringify({ [worker]: lead }));
+  const app = startServer({ ...parseConfig({ claudeProjectsDir: projects, worlds: [{ id: 'w', repos: [dir] }] }), port: 0 }, '4'.repeat(64), { home, procRoot, typeInto: async () => true, tmuxPanes: async () => new Map([['%95', new Set(['aw-l'])], ['%96', new Set(['aw-w'])]]), deps: { tmuxSessionOf: async (p: string) => p === '%95' ? 'aw-l' : 'aw-w' } } as any);
+  await app.listen();
+  try {
+    await app.scan();
+    await app.deliverMail();
+    const s = app.store.sessions.get(worker)!;
+    assert.equal(s.parent, lead);
+    assert.deepEqual([s.state, s.busy, s.card], ['waiting', null, { kind: 'asking', summary: 'A or B?' }]);
+    assert.ok(Date.now() - s.waitingSince! > 25 * 60_000, 'since it was asked');
+  } finally { await app.close(); }
 });

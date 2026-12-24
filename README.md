@@ -444,6 +444,9 @@ that was already running when you updated Agent Worlds sees the new tools only a
   in other worlds. The worker appears in the world that lists its folder.
 - The new session is on the lead's team: its panel and its Needs you card say "team of <lead>",
   and `aw_agents` shows the lead as its `parent`. This survives a restart (`<home>/parents.json`).
+- A worker that ends its turn on a question is asking its lead, which is sent the question: the worker
+  stays at its desk as "Waiting for its lead". It moves to Needs you if the lead has ended, can't be
+  told, or has not answered for 10 minutes. Its permission requests come to you at once.
 - `aw_stop { session }` ends one of the lead's own workers, as **End** does (a run it is a step of
   stops too). A lead cannot end sessions it did not start.
 - Workers are one-task sessions. When one finishes successfully, Agent Worlds sends its final result

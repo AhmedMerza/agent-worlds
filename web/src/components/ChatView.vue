@@ -6,6 +6,7 @@ import { NEEDS_YOU, changeSummary, agentLabel, agentName, cardLive, cardKey, cha
 import { state, selected as s, worldOf, needsYou, sessionConversation, sendInput, focusTerminal, openChat, skipped, chatRun, showToast, ui } from '../store'
 import { renderMarkdown } from '../markdown'
 import CardActions from './CardActions.vue'
+import AskedLead from './AskedLead.vue'
 
 /** The selected session as a conversation, read from its transcript and refetched as it changes. `back`: show a back button (phone). */
 defineProps<{ back?: boolean }>()
@@ -170,6 +171,7 @@ function onKey(e: KeyboardEvent) {
       </div>
       <p v-if="moved" class="chat-moved" role="status">✓ {{ moved }}</p>
       <div v-if="card" :class="['card', 'chat-card', { settling, risky: card.kind === 'permission' && card.risky }]" :aria-busy="settling"><CardActions :key="cardKey(s)" :s="s" :c="card" :no-reply="true" :on-acted="onActed" fold-scopes /></div>
+      <AskedLead :s="s" />
       <button v-if="next" class="chat-next" @click="goNext"><span class="lbl">{{ card ? 'Skip to' : 'Next' }}</span><b>{{ nameOf(next) }}</b><span class="chat-prev">{{ next.card ? chatPreview(next.card) : '' }}</span><span aria-hidden="true">→</span></button>
       <form class="chat-input" @submit.prevent="send">
         <textarea v-model="text" rows="1" enterkeyhint="send" :aria-label="`Message ${nameOf(s)}`" :placeholder="inputHint" :disabled="holdsInput" @keydown="onKey" />

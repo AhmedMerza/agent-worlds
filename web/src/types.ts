@@ -54,7 +54,7 @@ export interface Session {
   setup?: { state: 'running' | 'ready' | 'warning' | 'error'; message: string }
   state: SessionState
   /** Busy, but not needing you (state stays 'working'): compacting, or background work runs on after the turn. */
-  busy?: { kind: 'compact' } | { kind: 'background'; tasks: number; nextAt: number | null } | null
+  busy?: { kind: 'compact' } | { kind: 'lead'; since: number } | { kind: 'background'; tasks: number; nextAt: number | null } | null
   waitingSince: number | null
   task: string | null
   now: string

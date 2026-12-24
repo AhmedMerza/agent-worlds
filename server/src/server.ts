@@ -139,6 +139,8 @@ function sendHtml(res: ServerResponse, status: number, html: string) {
 
 /** Starts the line typed into a session that has mail; a prompt starting so is not one you typed. */
 const MAIL_NOTICE = '[Agent Worlds]';
+/** A lead gets this long to answer its worker's question before the question comes to you. */
+const LEAD_ANSWERS = 10 * 60_000;
 /** A turn that ended on a question still gets its mail, but only after this: until then you may be typing the answer. */
 const ASK_GRACE = 2 * 60_000;
 /** How long mail waits for a recipient that has not come back since a restart. */
@@ -466,6 +468,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     }
     // A worker whose task ended before the restart: done (retired by the next tick) or waiting on its question.
     if (s.parent && ended !== null && s.state !== 'working' && store.endTurn(s, ended)) completedWorkers.set(s.id, { session: s, result: ended, adopted: true });
+    if (s.ask && log) await stat(log).then((f) => store.askedAt(s, f.mtimeMs), () => {}); // the log's last write is its question
     store.push(s);
   }
   // Setup runs in the terminal, independently of this server. Read its small status files after a restart too.
@@ -1222,7 +1225,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         return err ? send(res, err[0], { error: err[1] }) : send(res, 200, { ok: true });
       }
       if ((s.state === 'working' || s.state === 'waiting') && body.force !== true) {
-        return send(res, 409, { error: s.state === 'working' ? 'it is in the middle of a turn: ending stops that turn' : 'it is waiting on you: ending drops what it asked', working: true });
+        return send(res, 409, { error: s.busy?.kind === 'lead' ? 'it is waiting for its lead: ending drops what it asked' : s.state === 'working' ? 'it is in the middle of a turn: ending stops that turn' : 'it is waiting on you: ending drops what it asked', working: true });
       }
       const err = await endSession(s, body.force === true);
       return err ? send(res, 502, { error: `could not end it: ${err}` }) : send(res, 200, { ok: true });
@@ -1235,7 +1238,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (!s.tmux) return send(res, 409, { error: 'only a session running in tmux can be restarted' });
       if (s.agent !== 'claude') return send(res, 409, { error: `only a Claude Code session can be restarted, not ${AGENTS[s.agent].name}` });
       const body = await readBody(req).catch(() => ({} as Record<string, unknown>));
-      if (s.state === 'working' && body.force !== true) return send(res, 409, { error: 'it is in the middle of a turn: restarting stops that turn', working: true });
+      if (s.state === 'working' && s.busy?.kind !== 'lead' && body.force !== true) return send(res, 409, { error: 'it is in the middle of a turn: restarting stops that turn', working: true });
       const proc = scanClaude(opts.procRoot ?? '/proc', cfg.claudeProjectsDir).find((p) => p.pane === s.tmux!.pane);
       if (!proc?.argv) return send(res, 409, { error: 'its claude process was not found' });
       const err = await (opts.restartClaude ?? sys.restartClaude)(s.tmux.pane, s.id, proc.cwd, proc.argv, proc.managedHome);
@@ -1494,7 +1497,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     const def = defaultAgent(cfg.defaultAgent, usable);
     return Object.fromEntries([def, ...(Object.keys(AGENTS) as AgentId[]).filter((id) => id !== def && usable(id))].map((id) => [id, []]));
   }
-  const peer = (s: Session): Peer => ({ id: s.id, agent: AGENTS[s.agent].name, model: s.model, context: s.context, repo: s.repoName, branch: s.branch, task: s.task, state: s.state, parent: s.parent });
+  const peer = (s: Session): Peer => ({ id: s.id, agent: AGENTS[s.agent].name, model: s.model, context: s.context, repo: s.repoName, branch: s.branch, task: s.task, state: s.busy?.kind === 'lead' ? 'waiting' : s.state, parent: s.parent });
   const label = (s: { id: string; agent: AgentId; repoName: string; branch: string | null }) => `${AGENTS[s.agent].name} ${s.id.slice(0, 8)} (${s.repoName}${s.branch ? `@${s.branch}` : ''})`;
   function mcpContext(self: string | null) {
     return {
@@ -1736,13 +1739,14 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       retryCompletedChildren(s.id);
     }
   }
-  /** Workers whose current done or asking spell has been handled: id → that state. */
+  /** Workers whose current done spell has been handled: id → that state. */
   const swept = new Map<string, Session['state']>();
   /** Workers whose background work timed out, with their last message, until their lead is told. */
   const timeouts = new Map<string, string | null>();
   /**
    * Workers reach done without onCompleted too (an Agent Worlds restart losing completedWorkers): queue those for
    * retirement. Tell the lead, once, about a worker waiting on a question or whose background work timed out.
+   * The question comes to you when the lead ended, can't be told, or has not answered within LEAD_ANSWERS.
    */
   function sweepWorkers() {
     for (const [id, st] of swept) if (store.sessions.get(id)?.state !== st) swept.delete(id);
@@ -1755,15 +1759,22 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (typeof mailbox.send(id, s.parent, text.slice(0, 10_000)) !== 'string') timeouts.delete(id); // else retry next tick
     }
     for (const s of store.sessions.values()) {
+      const lead = s.parent ? store.sessions.get(s.parent) : undefined;
+      const ask = s.card?.kind === 'asking' && !s.pending.length ? s.ask : null;
+      const late = !!ask && Date.now() - ask.at >= LEAD_ANSWERS;
+      if (ask && s.busy?.kind === 'lead' && (!lead || late)) { ask.yours = true; store.askUser(s); store.push(s); }
       if (!s.parent || swept.has(s.id) || completedWorkers.has(s.id) || pendingCompletions.has(s.id)) continue;
       if (s.state === 'done') completedWorkers.set(s.id, { session: s, result: s.card?.kind === 'done' ? s.card.summary : null });
-      else if (s.state === 'waiting' && s.card?.kind === 'asking') {
-        const lead = store.sessions.get(s.parent);
-        if (!lead) continue;
+      else if (ask && !ask.told && lead && s.card?.kind === 'asking') {
         // Ordinary mail, not a system notice: it must not stop the lead from ending.
         const sent = mailbox.send(s.id, s.parent, `${label(s)} is waiting for an answer to its question:\n\n${s.card.summary ?? ''}\n\nAnswer with aw_send to ${s.id}.`);
-        if (typeof sent === 'string') continue; // try again next tick
-        swept.set(s.id, 'waiting');
+        if (typeof sent === 'string') { // it was not told: yours meanwhile, and try again next tick
+          if (s.busy?.kind === 'lead') { store.askUser(s); store.push(s); }
+          continue;
+        }
+        ask.told = true;
+        // Its lead came back after a restart, or could be told after all. One you were already given stays yours.
+        if (s.state === 'waiting' && !ask.yours && !late) { store.askLead(s); store.push(s); }
         store.log(lead, `${label(s)} is waiting on a question: ${s.card.summary ?? ''}`); store.push(lead);
       }
     }
@@ -1913,7 +1924,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (s.pending.length) return false;
     // It asked you something in plain text and sits at its prompt. Left out, a lead that ended on "?" never heard from its workers.
     if (s.state === 'waiting') return s.card?.kind === 'asking' && Date.now() - (s.waitingSince ?? 0) >= ASK_GRACE;
-    return ['idle', 'done', 'error'].includes(s.state) || s.busy?.kind === 'background';
+    return ['idle', 'done', 'error'].includes(s.state) || s.busy?.kind === 'background' || s.busy?.kind === 'lead';
   }
 
   async function deliverPass() {

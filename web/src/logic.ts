@@ -39,6 +39,9 @@ export const nameOf = (s: { label?: string | null; repoName: string; task?: stri
 /** "team of <lead>" for a session a lead started with aw_spawn, else null. */
 export const teamOf = (s: { parent?: string | null }, sessions: Record<string, { label?: string | null; repoName: string; task?: string | null }>): string | null =>
   s.parent ? `team of ${sessions[s.parent] ? nameOf(sessions[s.parent]) : 'a lead that ended'}` : null
+/** A worker's question to its lead, for the line that says it is not yours; null when it has none. */
+export const leadAsk = (s: Session, sessions: Record<string, Session>, now: number): { lead: string | null; question: string; min: number } | null =>
+  s.busy?.kind === 'lead' ? { lead: s.parent && sessions[s.parent] ? nameOf(sessions[s.parent]) : null, question: s.card?.kind === 'asking' ? s.card.summary : '', min: Math.max(0, Math.floor((now - s.busy.since) / 60000)) } : null
 export type TeamRole = 'Leader' | 'Worker' | 'Leader + Worker' | null
 export const roleOf = (s: { id: string; parent?: string | null }, sessions: Record<string, { parent?: string | null }>): TeamRole => {
   const leads = Object.values(sessions).some(c => c.parent === s.id)
@@ -54,6 +57,7 @@ export function stateLabel(s: Session, now: number): string {
   const b = s.busy
   if (s.state !== 'working' || !b) return LABEL[s.state]
   if (b.kind === 'compact') return 'Compacting'
+  if (b.kind === 'lead') return 'Waiting for its lead'
   if (b.tasks) return `${b.tasks} in background`
   return b.nextAt ? `Back in ${Math.max(1, Math.ceil((b.nextAt - now) / 60000))} min` : 'Coming back'
 }
@@ -406,13 +410,14 @@ export const meaningful = (t: string | null | undefined): string | null => (t &&
 export function catchupView(s: Session, now: number): CatchupView {
   const c = s.catchup ?? null
   const asked = c?.asked ?? s.task ?? null
-  const fb = needsFallback(s.state)
+  const toLead = s.busy?.kind === 'lead'
+  const fb = toLead ? 'Nothing from you. It asked its lead.' : needsFallback(s.state)
   if (s.catchupRunning) return { mode: 'running', asked, did: null, needs: null, needsFallback: fb, stale: false, written: null }
   if (!c) return { mode: 'empty', asked, did: null, needs: null, needsFallback: fb, stale: false, written: null }
   const min = s.catchupAt ? Math.max(0, Math.floor((now - s.catchupAt) / 60000)) : null
   const written = min === null ? null : min < 1 ? 'Written just now' : `Written ${min} min ago`
   const stale = !!s.catchupStale
-  return { mode: 'filled', asked, did: c.did, needs: stale ? null : meaningful(c.needs), needsFallback: fb, stale, written }
+  return { mode: 'filled', asked, did: c.did, needs: stale || toLead ? null : meaningful(c.needs), needsFallback: fb, stale, written }
 }
 
 /** Swatches offered when colouring a world. */
@@ -580,7 +585,7 @@ export function chatRows(sessions: Session[]): ChatRow[] {
   const rest = sessions.filter((s) => !need.has(s)).sort((a, b) => b.updatedAt - a.updatedAt)
   return [...needs, ...rest].map((s) => ({
     s, needs: need.has(s), at: s.waitingSince ?? s.updatedAt,
-    preview: (s.card ? chatPreview(s.card) : '') || s.now || s.lastPrompt || s.task || '',
+    preview: (s.card ? (s.busy?.kind === 'lead' ? 'To its lead: ' : '') + chatPreview(s.card) : '') || s.now || s.lastPrompt || s.task || '',
   }))
 }
 /** The agents whose native transcript format the chat view understands. */
