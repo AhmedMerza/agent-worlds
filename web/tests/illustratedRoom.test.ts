@@ -16,6 +16,10 @@ describe('illustrated room selection', () => {
       expect(officePage(sessions, 999)).toEqual(pages.at(-1))
     }
   })
+  it('puts a lead that started last on the first page', () => {
+    const sessions = Array.from({ length: 9 }, (_, i) => mk(`session-${i}`, { startedAt: i }))
+    expect(officePage(sessions, 0, { 'session-8': 'Top lead' })[0].id).toBe('session-8')
+  })
   it('opens the named session when its visible label is clicked', () => {
     const labels: { id: string; x: number; y: number }[] = []
     const ctx = new Proxy({

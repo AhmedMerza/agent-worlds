@@ -42,10 +42,70 @@ export const teamOf = (s: { parent?: string | null }, sessions: Record<string, {
 /** A worker's question to its lead, for the line that says it is not yours; null when it has none. */
 export const leadAsk = (s: Session, sessions: Record<string, Session>, now: number): { lead: string | null; question: string; min: number } | null =>
   s.busy?.kind === 'lead' ? { lead: s.parent && sessions[s.parent] ? nameOf(sessions[s.parent]) : null, question: s.card?.kind === 'asking' ? s.card.summary : '', min: Math.max(0, Math.floor((now - s.busy.since) / 60000)) } : null
-export type TeamRole = 'Leader' | 'Worker' | 'Leader + Worker' | null
-export const roleOf = (s: { id: string; parent?: string | null }, sessions: Record<string, { parent?: string | null }>): TeamRole => {
-  const leads = Object.values(sessions).some(c => c.parent === s.id)
-  return leads ? (s.parent ? 'Leader + Worker' : 'Leader') : s.parent ? 'Worker' : null
+export type TeamRole = 'Top lead' | 'Sub-lead' | 'Lead' | 'Worker' | null
+type Member = { id: string; parent?: string | null; led?: boolean; reportsTo?: string | null }
+export const isLead = (r: TeamRole | undefined): boolean => !!r && r !== 'Worker'
+/** Session id -> its place in its team. A lead stays one when its workers are done; a top lead has other leads under it. */
+export function teamRolesOf(all: Member[]): Record<string, TeamRole> {
+  const starters = new Set(all.map((s) => s.parent))
+  // A worker that started its own workers is a lead too, under the one that started it
+  const tops = new Set(all.map((s) => s.reportsTo ?? (s.led || starters.has(s.id) ? s.parent : null)))
+  return Object.fromEntries(all.map((s): [string, TeamRole] => {
+    const leads = !!s.led || starters.has(s.id) || tops.has(s.id)
+    return [s.id, s.reportsTo || (leads && s.parent) ? 'Sub-lead' : s.parent ? 'Worker' : tops.has(s.id) ? 'Top lead' : leads ? 'Lead' : null]
+  }))
+}
+const RANK: Record<string, number> = { 'Top lead': 0, 'Sub-lead': 1, Lead: 2 }
+/** Leads before everyone else, each group in the order it came. */
+export const leadsFirst = (roles: Record<string, string | null>) => (a: Session, b: Session): number => (RANK[roles[a.id] ?? ''] ?? 3) - (RANK[roles[b.id] ?? ''] ?? 3)
+/** Oldest first, with leads before everyone else: where people sit in the illustrated office, so leads are on its first page. */
+export const seatOrder = (sessions: Session[], roles: Record<string, string | null> = {}): Session[] => {
+  const lead = leadsFirst(roles)
+  return [...sessions].sort((a, b) => lead(a, b) || a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+}
+/** A worker's name under its lead's row: without the "↳ lead · " its automatic name starts with. */
+export const workerName = (s: Session): string => nameOf(s).replace(/^↳ [^·]+ · (?=.)/, '')
+/** One line of a team list: a lead with its workers, or one of those workers. depth 1 sits under the row above it. */
+export interface TeamRow { s: Session; depth: number; role: TeamRole; workers: Session[] }
+/**
+ * Sessions as teams: each lead, its workers when `open` has it (else only the ones in `peek`), then the leads under it.
+ * Places stay put as work goes on. `rest` is everyone without a lead in this list.
+ */
+export function teamRows(sessions: Session[], roles: Record<string, TeamRole>, open: Set<string>, peek: Set<string>): { team: TeamRow[]; rest: Session[] } {
+  const under = new Map<string, Session[]>(), here = new Set(sessions.map((s) => s.id)), roots: Session[] = []
+  for (const s of seatOrder(sessions, roles)) {
+    const boss = s.parent ?? s.reportsTo
+    if (boss && here.has(boss) && boss !== s.id) under.set(boss, [...(under.get(boss) ?? []), s])
+    else if (isLead(roles[s.id])) roots.push(s)
+  }
+  const team: TeamRow[] = [], placed = new Set<string>()
+  const add = (s: Session, depth: number) => {
+    if (placed.has(s.id)) return
+    const mine = under.get(s.id) ?? [], workers = mine.filter((c) => !isLead(roles[c.id]))
+    placed.add(s.id)
+    team.push({ s, depth, role: roles[s.id], workers })
+    for (const w of workers) {
+      placed.add(w.id)
+      if (open.has(s.id) || peek.has(w.id)) team.push({ s: w, depth: depth + 1, role: 'Worker', workers: [] })
+    }
+    for (const l of mine) if (isLead(roles[l.id])) add(l, depth + 1)
+  }
+  for (const s of roots) add(s, 0)
+  return { team, rest: sessions.filter((s) => !placed.has(s.id)) }
+}
+/** Who a session can be put under: anyone who is not a worker, itself, or already below it. Leads first. */
+export function leadChoices(s: Session, all: Session[], roles: Record<string, TeamRole>): Session[] {
+  const by = new Map(all.map((x) => [x.id, x]))
+  const below = (x: Session | undefined): boolean => {
+    for (const seen = new Set<string>(); x && !seen.has(x.id); x = by.get(x.reportsTo ?? '')) { if (x.id === s.id) return true; seen.add(x.id) }
+    return false
+  }
+  return seatOrder(all.filter((x) => !x.parent && !x.ghost && x.state !== 'starting' && !below(x)), roles)
+}
+/** "5 workers, 2 working, 1 needs you" */
+export function teamCount(workers: Session[]): string {
+  const n = (f: (s: Session) => boolean) => workers.filter(f).length, w = n((s) => s.state === 'working'), y = queue(workers).length
+  return [`${workers.length} ${workers.length === 1 ? 'worker' : 'workers'}`, w && `${w} working`, y && `${y} ${y === 1 ? 'needs' : 'need'} you`].filter(Boolean).join(', ')
 }
 /** The short name of the CLI a session runs, for labels ("Typing into Kimi"). */
 export const agentName = (s: Pick<Session, 'agent'>): string => ({ codex: 'Codex', qwen: 'Qwen', kimi: 'Kimi', gemini: 'Gemini', agy: 'Antigravity' } as Record<string, string>)[s.agent ?? ''] ?? 'Claude'
@@ -94,8 +154,11 @@ export function groupSessions(worlds: World[], sessions: Session[]): RoomGroup[]
   return groups
 }
 
-/** On-screen order used for the 1-9 keys. Ghosts (other Claude sessions) never get a number. */
-export const screenOrder = (groups: RoomGroup[]): Session[] => groups.flatMap((g) => g.sessions.filter((s) => !s.ghost))
+/** On-screen order used for the 1-9 keys. Ghosts (other Claude sessions) and folded workers never get a number, so numbers stay put when a folded one shows up because it needs you. */
+export const screenOrder = (groups: RoomGroup[], roles: Record<string, TeamRole> = {}, open: Set<string> = new Set()): Session[] => groups.flatMap((g) => {
+  const t = teamRows(g.sessions.filter((s) => !s.ghost), roles, open, new Set())
+  return [...t.team.map((r) => r.s), ...t.rest]
+})
 
 /** Next session in the queue after `currentId`, wrapping; null when the queue is empty.
  *  When the app picked the current selection by itself, the first Space takes the head of the queue instead of skipping it. */

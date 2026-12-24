@@ -231,6 +231,25 @@ if (process.env.MOCK_SESSIONS) {
   }
 }
 
+// Teams fixture: MOCK_TEAMS=1 MOCK_NOTICK=1. A top lead with two sub-leads, a lead whose workers are done, and sessions on their own.
+if (process.env.MOCK_TEAMS) {
+  sessions.clear(); unmanaged = []; recoverable = []
+  const add = (id, w, repo, i, over) => sessions.set(id, mkSession(id, w, { repo, repoName: repo.split('/').pop(), cwd: repo, startedAt: 1000 + i, updatedAt: now() - i * MIN, ...over }))
+  const [A, B, C] = ['/work/repo-a', '/work/repo-e', '/work/repo-h']
+  add('solo-1', 'web', A, 0, { task: 'Tidy the release notes', state: 'idle', now: 'Ready' })
+  add('till', 'web', A, 3, { label: 'POS ▸ SUB-LEAD till · flutter-pos', led: true, reportsTo: 'top' })
+  add('top', 'web', A, 40, { label: 'POS ★ TOP LEAD — talk to this one', led: true, now: 'Planning the next release' })
+  add('back', 'web', A, 5, { label: 'POS ▸ SUB-LEAD backend · pos-ops', led: true, reportsTo: 'top', state: 'waiting', waitingSince: now() - 4 * MIN, card: perm('git push origin release') })
+  add('esoq', 'mobile', B, 6, { label: 'قائد فريق التطبيق ومراجعة التقارير', led: true, state: 'idle', now: 'Ready' })
+  add('solo-2', 'tools', C, 7, { task: 'Compare two backup tools', state: 'waiting', waitingSince: now() - 2 * MIN, card: perm('npm test') })
+  if (process.env.MOCK_TEAMS === 'worst') {
+    add('long', 'web', A, 8, { label: 'release/2026-12-24_production-hotfix_v1', led: true, reportsTo: 'back' })
+    add('gone', 'web', A, 9, { label: 'مراجعة SKU-0000000123 قبل release النهائي', led: true, reportsTo: 'ended-lead' })
+    for (let i = 0; i < 97; i++) add(`x${i}`, 'web', A, 100 + i, { agent: 'codex', parent: 'long', label: i ? `↳ release/… · pos-ops · ${'x'.repeat(i % 20)}` : null, task: i ? 'x' : null, ...(i % 9 ? {} : { state: 'waiting', waitingSince: now() - i * MIN, card: perm('npm run ' + 'very-long-script-name-'.repeat(8)) }) })
+  }
+  for (let i = 0; i < 12; i++) add(`w${i}`, 'web', A, 10 + i, { agent: 'codex', parent: i < 5 ? 'till' : 'back', label: `↳ POS ▸ S… · ${i < 5 ? 'flutter-pos' : 'pos-ops'} · REQ ${280 + i} ${['touch targets', 'stale VAT totals', 'printer kit'][i % 3]}`, ...(i === 6 ? { state: 'waiting', waitingSince: now() - 9 * MIN, card: perm('php artisan migrate') } : {}) })
+}
+
 // ---- worlds: a session belongs to the first world listing its repo ----
 const inRepo = (repo, root) => repo === root || repo.startsWith(root + '/')
 function regroup() {
@@ -320,6 +339,13 @@ const server = http.createServer(async (req, res) => {
     s.viewed = { ...(s.viewed ?? {}) }
     if (b.viewed) s.viewed[g.path] = g.sig; else delete s.viewed[g.path]
     broadcast({ type: 'session', session: s })
+    return json(200, { ok: true })
+  }
+  const tm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/reports-to$/)
+  if (tm && req.method === 'POST') {
+    const s = sessions.get(decodeURIComponent(tm[1]))
+    if (!s) return json(404, { error: 'no such session' })
+    s.reportsTo = (await readBody(req)).reportsTo ?? null; upsert(s)
     return json(200, { ok: true })
   }
   const hm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/history$/)

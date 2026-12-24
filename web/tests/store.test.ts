@@ -35,11 +35,11 @@ describe('applyMessage', () => {
   it('team roles change for parent links, not live status updates', () => {
     applyMessage(state, { type: 'snapshot', worlds, sessions: [mk('lead'), mk('worker', { parent: 'lead' })] })
     const roles = teamRoles.value
-    expect(roles).toEqual({ lead: 'Leader', worker: 'Worker' })
+    expect(roles).toEqual({ lead: 'Lead', worker: 'Worker' })
     applyMessage(state, { type: 'session', session: mk('worker', { parent: 'lead', state: 'idle' }) })
     expect(teamRoles.value).toBe(roles)
     applyMessage(state, { type: 'session', session: mk('helper', { parent: 'worker' }) })
-    expect(teamRoles.value).toEqual({ lead: 'Leader', worker: 'Leader + Worker', helper: 'Worker' })
+    expect(teamRoles.value).toEqual({ lead: 'Top lead', worker: 'Sub-lead', helper: 'Worker' })
     applyMessage(state, { type: 'snapshot', worlds, sessions: [] })
   })
   it('snapshot replaces everything and selects the oldest needing you', () => {

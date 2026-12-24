@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Review, Unmanaged } from '../src/types'
 import { applyMessage, newState } from '../src/store'
-import { queue, tiredLevel, routeKey, groupSessions, nextNeedingYou, waitMinutes, buildAnswers, type KeyInfo, drawnSessions, ghostChipText, ghostSession, inboxOrder, meaningful, needSplit, nowText, stateLabel, groupByFolder, dropTarget, reviewView, screenOrder, agentLabel, agentName, otherAgents, openHttp, permissionAsk, permissionDetail, permissionWho, resumePermissionMode, nameOf, roleOf, teamOf, leadAsk, chatRows } from '../src/logic'
+import { queue, tiredLevel, routeKey, groupSessions, nextNeedingYou, waitMinutes, buildAnswers, type KeyInfo, drawnSessions, ghostChipText, ghostSession, inboxOrder, meaningful, needSplit, nowText, stateLabel, groupByFolder, dropTarget, reviewView, screenOrder, agentLabel, agentName, otherAgents, openHttp, permissionAsk, permissionDetail, permissionWho, resumePermissionMode, nameOf, teamRolesOf, teamRows, teamCount, leadChoices, seatOrder, workerName, teamOf, leadAsk, chatRows } from '../src/logic'
 import { zoneOf } from '../src/zones'
 import { mk, perm } from './helpers'
 
@@ -493,9 +493,7 @@ it('names unnamed sessions by task and identifies the leader and worker', () => 
   }
   expect(nameOf(sessions.worker)).toBe('Fix the login form')
   expect(nameOf({ ...sessions.worker, label: 'Login' })).toBe('Login')
-  expect(roleOf(sessions.lead, sessions)).toBe('Leader')
-  expect(roleOf(sessions.worker, sessions)).toBe('Leader + Worker')
-  expect(roleOf(sessions.helper, sessions)).toBe('Worker')
+  expect(teamRolesOf(Object.values(sessions))).toEqual({ lead: 'Top lead', worker: 'Sub-lead', helper: 'Worker' })
   expect(teamOf(sessions.worker, sessions)).toBe('team of Coordinate the release')
 })
 
@@ -522,5 +520,49 @@ describe('lead spawn rules', () => {
     const { spawnMoved } = await import('../src/logic')
     const r = { claude: [], agy: [], codex: [] } // agy is not installed: the panel shows claude, codex
     expect(Object.keys(spawnMoved(r, 'codex', -1, ['claude', 'codex']))).toEqual(['codex', 'agy', 'claude'])
+  })
+})
+
+describe('teams', () => {
+  const all = [
+    mk('w1', { parent: 'till', startedAt: 5 }), mk('w2', { parent: 'till', startedAt: 6, state: 'waiting', card: perm }), mk('solo', { startedAt: 0 }),
+    mk('till', { reportsTo: 'top', startedAt: 3 }), mk('esoq', { led: true, startedAt: 1 }), mk('top', { startedAt: 4 }), mk('orphan', { parent: 'gone', startedAt: 7 }),
+  ]
+  const roles = teamRolesOf(all), ids = (open: string[], peek: string[], list = all) => teamRows(list, roles, new Set(open), new Set(peek)).team.map((r) => `${r.depth}${r.s.id}`)
+  it('a lead with no workers left is still a lead, and one with leads under it is the top lead', () => {
+    expect(roles).toEqual({ w1: 'Worker', w2: 'Worker', solo: null, till: 'Sub-lead', esoq: 'Lead', top: 'Top lead', orphan: 'Worker' })
+  })
+  it('folds workers under their lead, except those that need you', () => {
+    expect(ids([], ['w2'])).toEqual(['0top', '1till', '2w2', '0esoq'])
+    expect(ids(['till'], [])).toEqual(['0top', '1till', '2w1', '2w2', '0esoq'])
+    expect(teamRows(all, roles, new Set(), new Set()).rest.map((s) => s.id)).toEqual(['solo', 'orphan'])
+    expect(teamRows(all, roles, new Set(), new Set()).team.map((r) => r.workers.length)).toEqual([0, 2, 0])
+    expect(teamCount([all[0], all[1]])).toBe('2 workers, 1 working, 1 needs you')
+  })
+  it('numbers what the list shows: leads first, workers only when their team is open', () => {
+    const g = groupSessions([], all)
+    expect(screenOrder(g, roles).map((s) => s.id)).toEqual(['top', 'till', 'esoq', 'solo', 'orphan'])
+    expect(screenOrder(g, roles, new Set(['till'])).map((s) => s.id)).toEqual(['top', 'till', 'w1', 'w2', 'esoq', 'solo', 'orphan'])
+  })
+  it('a worker with its own workers makes its lead the top lead', () => {
+    expect(teamRolesOf([mk('a'), mk('b', { parent: 'a' }), mk('c', { parent: 'b' })])).toEqual({ a: 'Top lead', b: 'Sub-lead', c: 'Worker' })
+  })
+  it('drops the lead from a worker\'s automatic name, and only there', () => {
+    expect(workerName(mk('a', { label: '↳ POS ▸ S… · pos-ops · REQ 306' }))).toBe('pos-ops · REQ 306')
+    expect(workerName(mk('a', { label: 'Fix · login' }))).toBe('Fix · login')
+  })
+  it('shows everyone once when a lead is in another world, or links go in a circle', () => {
+    const noTop = all.filter((s) => s.id !== 'top' && s.id !== 'till')
+    expect(ids([], [], noTop)).toEqual(['0esoq'])
+    expect(teamRows(noTop, roles, new Set(), new Set()).rest.map((s) => s.id)).toEqual(['w1', 'w2', 'solo', 'orphan'])
+    expect(ids([], [], all.filter((s) => s.id !== 'top'))).toEqual(['0till', '0esoq'])
+    const ring = [mk('a', { reportsTo: 'b' }), mk('b', { reportsTo: 'a' })], r = teamRows(ring, teamRolesOf(ring), new Set(), new Set())
+    expect([...r.team.map((t) => t.s), ...r.rest]).toHaveLength(2)
+  })
+  it('a lead can go under anyone but a worker, itself or a lead below it; leads sit first', () => {
+    expect(leadChoices(all[5], all, roles).map((s) => s.id)).toEqual(['esoq', 'solo'])
+    expect(leadChoices(all[5], [...all, { ...mk('ended'), ghost: { pid: 1, cwd: '/', repo: null, worldId: null, sessionId: null, inTmux: false, since: 0 } }, mk('new', { state: 'starting' })], roles).map((s) => s.id)).toEqual(['esoq', 'solo'])
+    expect(leadChoices(all[4], all, roles).map((s) => s.id)).toEqual(['top', 'till', 'solo'])
+    expect(seatOrder(all, roles).slice(0, 3).map((s) => s.id)).toEqual(['top', 'till', 'esoq'])
   })
 })

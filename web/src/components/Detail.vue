@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { copyText } from '../clipboard'
 import { computed } from 'vue'
-import { nameOf, roleOf, teamOf, stateLabel, ctxColor, ctxLevel, UNSORTED, nowText, isTouch, ageText, agentName, changeSummary } from '../logic'
-import { selected, worldOf, focusTerminal, askClaude, showToast, ui, state, runOf } from '../store'
+import { nameOf, teamOf, stateLabel, ctxColor, ctxLevel, UNSORTED, nowText, isTouch, ageText, agentName, changeSummary } from '../logic'
+import { selected, worldOf, focusTerminal, askClaude, showToast, ui, state, runOf, teamRoles } from '../store'
+import ReportsTo from './ReportsTo.vue'
 import ResumeButton from './ResumeButton.vue'
 import ContinueIn from './ContinueIn.vue'
 import RunCard from './RunCard.vue'
@@ -42,8 +43,9 @@ async function copyAttach() {
       <div class="d-head"><h3>{{ nameOf(s) }}</h3><span :class="['pill', s.state]">{{ stateLabel(s, state.now) }}</span></div>
       <p class="path">{{ world?.name }}<template v-if="s.branch || s.worktree"> · {{ s.worktree ? 'worktree on' : 'branch' }} {{ s.branch ?? 'unknown' }}</template></p>
       <p v-if="(s.agent && s.agent !== 'claude') || s.via" class="path">Runs on {{ agentName(s) }}<template v-if="s.via"> · {{ s.via }}</template></p>
-      <p v-if="roleOf(s, state.sessions)" class="path">{{ roleOf(s, state.sessions) }}<template v-if="s.parent"> · on the {{ teamOf(s, state.sessions) }}</template></p>
+      <p v-if="teamRoles[s.id]" class="path">{{ teamRoles[s.id] }}<template v-if="s.parent"> · on the {{ teamOf(s, state.sessions) }}</template></p>
       <p v-if="team.length" class="path">Team: {{ team.filter(c => c.state === 'working').length }} working · {{ team.length }} workers</p>
+      <ReportsTo :s="s" />
       <p class="path" :title="s.cwd">{{ s.cwd }}</p>
       <RunCard v-if="run" :run="run.run" :here="run.step" />
       <p v-if="s.task" class="now"><span class="lbl">Task (first prompt)</span>{{ s.task }}</p>
