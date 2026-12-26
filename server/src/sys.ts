@@ -210,15 +210,17 @@ export async function createSession(opts: { repo: string; task?: string; worktre
     try { await opts.spawnDirect!(name, command.file, command.argv, dir, { ...vars, AGENT_WORLDS_PTY: name }); } catch (e) { throw new Error(`could not start ${chain.file}: ${(e as Error).message}`); }
     return { tmuxSession: name, dir, branch, pane: null, direct: true, ...(setupFile ? { setupFile } : {}) };
   }
-  const err = await runErr('tmux', ['new-session', '-d', '-s', name, '-c', dir, ...env, command.file, ...command.argv]);
+  // The pane id comes from new-session itself: asked for afterwards, an agent that exits at once leaves none, and
+  // the sweep can never clear a card without a pane (its conversation then stays 'already being restored').
+  let pane = '';
+  const err = await runErr('tmux', ['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', name, '-c', dir, ...env, command.file, ...command.argv], undefined, (out) => { pane = out.trim(); });
   if (err !== null) throw new Error(`tmux failed: ${err}`);
   // Several clients (a desktop terminal and the browser) may attach at once: size the window to
   // whichever client was used last instead of shrinking it to the smallest one.
   // One call for both options (";" separates tmux commands). A failing command stops the rest, so
-  // window-size (`latest` needs tmux 3.1) goes last and the pane id gets its own call.
+  // window-size (`latest` needs tmux 3.1) goes last.
   const t = `=${name}:`;
   await run('tmux', ['set-option', '-w', '-t', t, 'aggressive-resize', 'on', ';', 'set-option', '-w', '-t', t, 'window-size', 'latest']);
-  const pane = (await run('tmux', ['display-message', '-p', '-t', t, '#{pane_id}']))?.trim() ?? '';
   return { tmuxSession: name, dir, branch, pane: PANE_RE.test(pane) ? pane : null, ...(setupFile ? { setupFile } : {}) };
 }
 
@@ -226,10 +228,10 @@ export async function createSession(opts: { repo: string; task?: string; worktre
 const CHECKOUT_WORKERS = Math.min(8, availableParallelism());
 export const WORKTREE_ADD_TIMEOUT_MS = 10 * 60_000;
 /** null on success, else the reason: a timeout says so, and git's progress lines ("Updating files: 20%") are dropped. */
-export function runErr(cmd: string, args: string[], timeout = 30_000): Promise<string | null> {
+export function runErr(cmd: string, args: string[], timeout = 30_000, onOut?: (stdout: string) => void): Promise<string | null> {
   return new Promise((done) => {
-    execFile(cmd, args, { timeout }, (err, _o, stderr) => {
-      if (!err) return done(null);
+    execFile(cmd, args, { timeout }, (err, stdout, stderr) => {
+      if (!err) { onOut?.(String(stdout)); return done(null); }
       const lines = String(stderr).split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^(Updating files|Preparing worktree):?/.test(l));
       const why = (err as { killed?: boolean }).killed ? `timed out after ${timeout / 1000}s` : '';
       done([why, lines.join('\n') || (why ? '' : err.message)].filter(Boolean).join(': ').slice(-500));
