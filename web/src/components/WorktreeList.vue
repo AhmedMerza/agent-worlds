@@ -39,7 +39,7 @@ async function remove(row: Row) {
 <template>
   <details class="worktree-list" @toggle="($event.target as HTMLDetailsElement).open && !loaded && !loading && load()">
     <summary ref="summary" :aria-label="`Worktrees for ${repo}`">Worktrees</summary>
-    <p class="why wt-policy">Agent Worlds checks its own worktrees hourly. A worktree is deleted three days after its request merged, or after three days without activity once every commit is on a remote. Uncommitted work, unpushed commits, ignored files that cannot be remade, uncommitted run notes and folders in use are always kept.</p>
+    <p class="why wt-policy">Every hour, Agent Worlds deletes its own finished worktrees: three days after their pull request merged, or after three days without a new commit if every commit is pushed. It never deletes work that is not saved anywhere else, or a folder in use.</p>
     <div class="actions"><button class="btn" :disabled="loading || !!busy" :aria-label="`Refresh worktrees for ${repo}`" @click="load">{{ loading ? 'Inspecting folders…' : 'Refresh worktrees' }}</button></div>
     <p v-if="loading" class="why" role="status">Reading checkout state, disk usage and running processes…</p>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
@@ -48,13 +48,12 @@ async function remove(row: Row) {
       <li v-for="(row, i) in shown" :key="row.dir" :data-index="i">
         <div class="wt-title"><bdi class="wt-branch">{{ row.branch ?? 'Detached HEAD' }}</bdi><span class="wt-size">{{ size(row.bytes) }}</span></div>
         <p class="wt-path"><bdi>{{ row.dir }}</bdi></p>
-        <div class="wt-meta"><span class="wt-pill" :class="{ protected: !!row.reason }">● {{ row.reason ? 'Kept' : 'Clean · checked again before removal' }}</span><span class="why">{{ age(row.ageMs) }}</span><span class="wt-pill">{{ row.owned ? 'Agent Worlds' : 'Manual removal only' }}</span><span v-if="row.live !== false" class="wt-pill">{{ row.live ? 'In use' : 'Live use unknown' }}</span></div>
+        <div class="wt-meta"><span class="wt-pill" :class="{ protected: !!row.reason }">● {{ row.reason ? 'Kept' : 'Clean · push and merge not checked yet' }}</span><span class="why">{{ age(row.ageMs) }}</span><span class="wt-pill">{{ row.owned ? 'Agent Worlds' : 'Manual removal only' }}</span><span v-if="row.live !== false" class="wt-pill">{{ row.live ? 'In use' : 'Live use unknown' }}</span></div>
         <p v-if="row.reason" class="why">{{ row.reason }}</p>
         <template v-else>
           <button v-if="confirm !== row.dir" class="btn danger" :disabled="!!busy || loading" :aria-label="`Check and remove ${row.branch ?? row.dir}`" @click="confirm = row.dir">Check and remove…</button>
           <div v-else class="confirm wt-confirm" role="group" aria-label="Confirm worktree removal">
-            <p v-if="row.branch">Remove <bdi>{{ row.branch }}</bdi> if every safety check passes? This folder is deleted, and its local branch too unless the agent only switched to it. The remote branch stays.</p>
-            <p v-else>Remove this folder if every safety check passes? It is on no branch; its commit stays on the remote.</p>
+            <p>Delete this folder<template v-if="row.branch"> and its local branch <bdi>{{ row.branch }}</bdi></template>? The rules above are checked first. If one is not met, everything stays and you are told why. Nothing on the remote is deleted.</p>
             <div class="actions"><button class="btn danger" :disabled="!!busy || loading" :aria-label="`Remove worktree ${row.branch ?? row.dir}`" @click="remove(row)">{{ busy === row.dir ? 'Checking safety…' : 'Remove worktree' }}</button><button class="btn" :disabled="!!busy" @click="confirm = null">Cancel</button></div>
             <p v-if="busy === row.dir" role="status">Verifying that a remote holds the commits, and the current files, before removal…</p>
           </div>
