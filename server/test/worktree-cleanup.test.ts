@@ -747,5 +747,10 @@ test('disposableFiles lets only the named ignored files go, folders included', a
 test('disposableFiles refuses a glob for everything', async () => {
   const { parseConfig } = await import('../src/config.ts');
   assert.deepEqual(parseConfig({ disposableFiles: ['ci-results/**', 'storage/auth*.json'] }).disposableFiles, ['ci-results/**', 'storage/auth*.json']);
-  for (const bad of ['**', '*', '/etc/**', '../x', '{a,b}', '!a', '']) assert.throws(() => parseConfig({ disposableFiles: [bad] }), /disposableFiles/);
+  for (const bad of ['**', '*', '/etc/**', '../x', 'a/../**', './**', '.*', '+(*)', '@(a|*)/**', '{a,b}', '!a', '']) assert.throws(() => parseConfig({ disposableFiles: [bad] }), /disposableFiles/);
+});
+test('sweep asks an unreachable forge again on the next sweep, not a day later', async () => {
+  const f = await fixture(); let asks = 0;
+  const cleaner = new WorktreeCleanup({ home: f.home, repos: () => [f.repo], liveDirs: () => [], procRoot: f.proc, now: () => f.now, forge: async () => { asks++; throw new Error('offline'); } });
+  await cleaner.sweep(); await cleaner.sweep(); assert.equal(asks, 2);
 });

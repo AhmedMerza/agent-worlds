@@ -2,7 +2,7 @@ import { setupOptions, type SetupOptions } from './worktree-setup.ts';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, matchesGlob, resolve } from 'node:path';
 import { parseSpawnAgents, type SpawnAgents } from './agents.ts';
 
 export type World = {
@@ -71,8 +71,9 @@ export function parseConfig(raw: unknown): Config {
   const sttPython = str('sttPython');
   if (sttPython) cfg.sttPython = sttPython;
   if (r.disposableFiles !== undefined) {
-    // A glob for everything would switch the protection of ignored files off.
-    if (!Array.isArray(r.disposableFiles) || r.disposableFiles.some((g) => typeof g !== 'string' || !/^[^*?[{/!][^/]*\/?/.test(g) || g.includes('..'))) throw new Error('disposableFiles must be an array of paths or globs inside a checkout that start with a name, such as "ci-results/**"');
+    // A glob for everything would switch the protection of ignored files off: refuse one that also matches made-up names.
+    const tooWide = (g: unknown) => typeof g !== 'string' || !/^[^*?[{(+@!/]/.test(g) || /(^|\/)\.\.?(\/|$)/.test(g) || ['zq7', '.zq7', 'zq7/zq7', '.zq7/zq7'].some((p) => matchesGlob(p, g));
+    if (!Array.isArray(r.disposableFiles) || r.disposableFiles.some(tooWide)) throw new Error('disposableFiles must be an array of paths or globs inside a checkout that start with a name, such as "ci-results/**"');
     cfg.disposableFiles = r.disposableFiles as string[];
   }
   cfg.defaultAgent = str('defaultAgent');

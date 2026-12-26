@@ -224,7 +224,7 @@ them go too, as paths or globs from the top of a checkout: `"disposableFiles": [
 (`ssh-agent`) cannot be inspected, so only their command line counts: stop a container that mounts the folder before ending its session.
 
 Inspect checkouts under **Manage worlds → the repo → Worktrees**. Refresh only reads local state;
-**Check and remove…** rechecks the merge and every safety guard before deleting one folder.
+**Check and remove…** rechecks the merge (or, for its own checkouts, the three idle days and the remote) and every safety guard before deleting one folder.
 Automatic cleanup covers creation-recorded worktrees, whatever branch they are on now, and older `<repo>-worktrees/aw-*` folders
 on `aw/*` branches. Other linked worktrees require individual confirmation and the same checks.
 Cleanup removes the local branch with an atomic expected-SHA check and never deletes a remote

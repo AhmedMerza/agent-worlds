@@ -332,9 +332,11 @@ export class WorktreeCleanup {
         return keep(merged?.change?.state === 'merged' && merged.change.headSha === row.head ? null : 'Its last commits were not found on any remote');
       }
       if (row.owned && await this.idle(row) && await this.onRemote(row)) return keep(null);
-      this.asked.set(row.dir, { head: row.head, at: this.opts.now?.() ?? Date.now() });
-      if (!row.branch) return keep('Detached HEAD: not idle for three days, or its commit is on no remote');
+      // Remembered only once there is an answer: an unreachable forge is asked again next hour.
+      const answered = () => this.asked.set(row.dir, { head: row.head, at: this.opts.now?.() ?? Date.now() });
+      if (!row.branch) { answered(); return keep('Detached HEAD: not idle for three days, or its commit is on no remote'); }
       const { remotes, target, change } = await this.forgeChange(row);
+      answered();
       if (!target) return keep('No forge remote');
       if (!change) return keep('Cannot verify a unique forge change');
       row.url = change.url;
