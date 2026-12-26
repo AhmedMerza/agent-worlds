@@ -53,6 +53,17 @@ function setup(root: string, opts: { clients?: boolean; userSettingsPath?: strin
 }
 const card = (store: Store, id = 'sess-1') => (store.list().find((s: any) => s.id === id) as any).card;
 
+test('createSession: an agent that exits at once still leaves its pane id, so the sweep can clear its card', async () => {
+  const dir = tmp(), bin = join(dir, 'gone');
+  writeFileSync(bin, '#!/bin/sh\nexit 0\n'); chmodSync(bin, 0o755);
+  // Another session keeps the tmux server up, as in real use.
+  const keep = `awtest-keep-${process.pid}`;
+  execFileSync('tmux', ['new-session', '-d', '-s', keep, 'sleep 60']);
+  try {
+    for (let i = 0; i < 10; i++) assert.match((await createSession({ repo: dir, worktree: false, claudeBin: bin, prefix: 'awtest-' })).pane ?? 'none', /^%\d+$/);
+  } finally { execFileSync('tmux', ['kill-session', '-t', '=' + keep]); }
+});
+
 test('createSession: worktree on a new branch, tmux session in it', async () => {
   const repo = gitRepo();
   const bin = stubClaude(tmp(), 'sleep 30');
