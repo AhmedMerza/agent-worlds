@@ -211,17 +211,21 @@ a live run or a conversation still offered for Resume uses the folder.
 **Every hour**, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
 exact HEAD at least three days ago, with their commits pushed. A source branch deleted by the forge
 after merge is fine; an unreachable forge or remote is not. It asks about each idle checkout once a day.
+Its own checkouts also go without a merge once nothing was committed or switched in them for three days,
+no conversation in them is offered for Resume, and a remote holds their last commit. That covers
+review and test workers, which never open a request, and checkouts left on another branch or on none.
 
-Both keep a checkout that has uncommitted or untracked files, run/handoff data in `.aw/`, hidden
-tracked-file flags, another checkout of the same branch, a process still using it, or any failed check.
+Both keep a checkout that has uncommitted or untracked files, run/handoff data in `.aw/` that is not committed, hidden
+tracked-file flags, a rebase, merge or bisect that is not finished, commits made on no branch, another checkout of the same branch, a process still using it, or any failed check.
 Files git ignores go with it only when they can be remade (`vendor`, `node_modules`, build output,
 generated code, caches, Laravel logs) or are identical to the main checkout's (a copied `.env`); any other
-ignored file, such as an edited `.env`, keeps it. Other users' processes and hardened ones
+ignored file, such as an edited `.env`, keeps it. Name your repos' own leftovers in `config.json` to let
+them go too, as paths or globs from the top of a checkout: `"disposableFiles": ["ci-results/**", "storage/browser-test*"]`. Other users' processes and hardened ones
 (`ssh-agent`) cannot be inspected, so only their command line counts: stop a container that mounts the folder before ending its session.
 
 Inspect checkouts under **Manage worlds → the repo → Worktrees**. Refresh only reads local state;
-**Check and remove…** rechecks the merge and every safety guard before deleting one folder.
-Automatic cleanup covers creation-recorded worktrees and older `<repo>-worktrees/aw-*` folders
+**Check and remove…** rechecks the merge (or, for its own checkouts, the three idle days and the remote) and every safety guard before deleting one folder.
+Automatic cleanup covers creation-recorded worktrees, whatever branch they are on now, and older `<repo>-worktrees/aw-*` folders
 on `aw/*` branches. Other linked worktrees require individual confirmation and the same checks.
 Cleanup removes the local branch with an atomic expected-SHA check and never deletes a remote
 branch. Recent-session and restart-resume entries for a removed folder disappear. Creation state

@@ -388,7 +388,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     onChange: (capture) => broadcast({ type: 'capture', capture }),
     onRemove: (id) => broadcast({ type: 'capture-removed', id }),
   });
-  const cleanup = new WorktreeCleanup({ home, repos: allRepos, procRoot: opts.procRoot, forge: opts.cleanupForge,
+  const cleanup = new WorktreeCleanup({ home, repos: allRepos, disposable: () => cfg.disposableFiles ?? [], procRoot: opts.procRoot, forge: opts.cleanupForge,
     liveDirs: () => [...store.sessions.values()].map((s) => s.cwd)
       .concat([...runs.values()].filter((r) => ['running', 'waiting'].includes(r.status)).flatMap((r) => r.dir ? [r.dir] : [])),
     resumableDirs: () => recovery.list().map((r) => r.cwd),
@@ -1989,7 +1989,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (cleaning || closing) return;
     cleaning = true;
     try {
-      for (const result of await cleanup.sweep()) if (result.reason) console.warn('[agent-worlds] worktree cleanup', result.dir, result.reason);
+      for (const r of await cleanup.sweep()) if (r.removed || r.reason) console.warn(`[agent-worlds] worktree cleanup ${r.removed ? 'removed' : 'kept'}`, r.dir, r.reason ?? '');
     } catch (e) { console.error('[agent-worlds] worktree cleanup failed', e); }
     finally { cleaning = false; }
   };
