@@ -6,6 +6,7 @@ import { statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { recordWorktree } from './worktree-cleanup.ts';
 import { homeDir } from './config.ts';
+import { worktreesOf } from './history.ts';
 import { writeSetupStatus, type SetupOptions, type SetupJob } from './worktree-setup.ts';
 import { AGENTS, launchArgs, shq, type AgentId, type Provider } from './agents.ts';
 
@@ -138,9 +139,9 @@ export type SpawnDirect = (name: string, file: string, args: string[], cwd: stri
 
 /**
  * Start the agent CLI (`claude` unless told otherwise) in a new detached tmux session, optionally in a fresh worktree
- * (<repo>-worktrees/<branch>, new branch forked from the repo's default branch, see defaultStart). Agent arguments stay quoted; worktree setup runs in the same terminal before the CLI.
+ * (<repo>-worktrees/<branch>, under `worktreesDir` when set; new branch forked from the repo's default branch, see defaultStart). Agent arguments stay quoted; worktree setup runs in the same terminal before the CLI.
  */
-export async function createSession(opts: { repo: string; task?: string; worktree: boolean; branch?: string; claudeBin?: string; agent?: AgentId; prefix?: string; home?: string; resume?: string; permissionMode?: string; codexUnrestricted?: boolean; provider?: Provider; model?: string; spawnDirect?: SpawnDirect; setup?: SetupOptions }): Promise<{ setupFile?: string; tmuxSession: string; dir: string; branch: string | null; pane?: string | null; direct?: boolean }> {
+export async function createSession(opts: { repo: string; task?: string; worktree: boolean; worktreesDir?: string; branch?: string; claudeBin?: string; agent?: AgentId; prefix?: string; home?: string; resume?: string; permissionMode?: string; codexUnrestricted?: boolean; provider?: Provider; model?: string; spawnDirect?: SpawnDirect; setup?: SetupOptions }): Promise<{ setupFile?: string; tmuxSession: string; dir: string; branch: string | null; pane?: string | null; direct?: boolean }> {
   const direct = !(await hasTmux());
   if (direct && !opts.spawnDirect) throw new Error(`this needs tmux, which is not installed (${TMUX_INSTALL}). Start sessions from the web page instead.`); // before any worktree is made
   const id = randomBytes(2).toString('hex');
@@ -149,12 +150,14 @@ export async function createSession(opts: { repo: string; task?: string; worktre
   let baseSha: string | null = null;
   if (opts.worktree) {
     if (!('head' in await repoInfo(opts.repo))) throw new Error(`${opts.repo} is not a git repo, so it cannot use a worktree`);
+    // Not made here: a missing folder most often means its disk is not mounted, and the worktree would fill the main one.
+    if (opts.worktreesDir && !isDir(opts.worktreesDir)) throw new Error(`worktreesDir in config.json is not a folder: ${opts.worktreesDir}. Is its disk mounted?`);
     branch = opts.branch || `aw/${slug(opts.task || 'session', 32)}-${id}`;
     const [valid, start] = await Promise.all([run('git', ['check-ref-format', '--branch', branch]), defaultStart(opts.repo)]);
     if (valid === null || branch.startsWith('-')) throw new Error(`invalid branch name: ${branch}`);
     baseSha = (await run('git', ['-C', opts.repo, 'rev-parse', start + '^{commit}']))?.trim() ?? null;
     if (!baseSha) throw new Error('could not record worktree base SHA');
-    dir = join(`${opts.repo}-worktrees`, branch.replace(/\//g, '-'));
+    dir = join(worktreesOf(opts.repo, opts.worktreesDir), branch.replace(/\//g, '-'));
     // The branch is made on its own first: `git branch` fails atomically when it exists, so on a failed add the
     // branch, and any checkout git registered on it, are provably this call's to undo (never a user's or a racing call's).
     const made = await runErr('git', ['-C', opts.repo, 'branch', '--no-track', branch, baseSha]);

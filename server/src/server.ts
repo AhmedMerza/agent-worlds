@@ -926,8 +926,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const only = repo ? normalize(repo).replace(/\/+$/, '') : undefined;
       const interrupted = recoverable();
       const interruptedIds = new Set(interrupted.map((s) => s.id));
-      const remembered = interrupted.filter((s) => !only || inRepo(s.cwd, only)).map((s) => ({ sessionId: s.id, cwd: s.cwd, lastPrompt: s.lastPrompt ?? s.task, lastActivity: s.updatedAt, agent: s.agent }));
-      const native = [...await history(cfg.claudeProjectsDir, limit, only), ...await kimiHistory(home, limit, only), ...await codexHistory(codexHome, limit, only)];
+      const remembered = interrupted.filter((s) => !only || inRepo(s.cwd, only, cfg.worktreesDir)).map((s) => ({ sessionId: s.id, cwd: s.cwd, lastPrompt: s.lastPrompt ?? s.task, lastActivity: s.updatedAt, agent: s.agent }));
+      const native = [...await history(cfg.claudeProjectsDir, limit, only, cfg.worktreesDir), ...await kimiHistory(home, limit, only, cfg.worktreesDir), ...await codexHistory(codexHome, limit, only, cfg.worktreesDir)];
       const all = [...new Map([...remembered, ...native].filter((s) => !s.cwd || sys.isDir(s.cwd)).map((s) => [s.sessionId, s])).values()];
       const items = await Promise.all(all.sort((a, b) => b.lastActivity - a.lastActivity).slice(0, limit).map(async (h) => {
         const info = h.cwd ? await repoOf(h.cwd) : null;
@@ -1555,7 +1555,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   async function launch(o: { agent: AgentId; repo: string; task: string; worktree: boolean; branch?: string; permissionMode?: string; codexUnrestricted?: boolean; provider?: Provider; model?: string; via?: string | null; card?: string; parent?: string | null; originWorldId?: string; label?: string },
     made?: (c: Awaited<ReturnType<typeof sys.createSession>>) => Promise<void> | void) {
     const setup = cfg.worlds.find((w) => w.repos.includes(o.repo))?.worktreeSetup?.[o.repo];
-    const c = await createSession({ agent: o.agent, ...(o.provider ? { provider: o.provider } : {}), ...(o.model ? { model: o.model } : {}), repo: o.repo, task: o.task, worktree: o.worktree, branch: o.branch, ...(setup ? { setup } : {}), ...(o.permissionMode !== undefined ? { permissionMode: o.permissionMode } : {}), ...(o.agent === 'codex' ? { codexUnrestricted: o.codexUnrestricted !== false } : {}), claudeBin: cfg.claudeBin, home: opts.home ?? homeDir(), prefix: opts.tmuxPrefix, spawnDirect });
+    const c = await createSession({ agent: o.agent, ...(o.provider ? { provider: o.provider } : {}), ...(o.model ? { model: o.model } : {}), repo: o.repo, task: o.task, worktree: o.worktree, worktreesDir: cfg.worktreesDir, branch: o.branch, ...(setup ? { setup } : {}), ...(o.permissionMode !== undefined ? { permissionMode: o.permissionMode } : {}), ...(o.agent === 'codex' ? { codexUnrestricted: o.codexUnrestricted !== false } : {}), claudeBin: cfg.claudeBin, home: opts.home ?? homeDir(), prefix: opts.tmuxPrefix, spawnDirect });
     if (c.setupFile && o.parent) {
       const job = JSON.parse(readFileSync(c.setupFile, 'utf8')) as SetupJob;
       writeFileSync(c.setupFile + '.tmp', JSON.stringify({ ...job, parent: o.parent }), { mode: 0o600 });

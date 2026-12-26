@@ -517,6 +517,9 @@ test('history for one repo: its folder, folders inside it and its worktrees; not
   assert.deepEqual((await history(dir, 2, '/r/oreem')).map((h) => h.sessionId), ['aaaaaaaa-0002', 'aaaaaaaa-0003']);
   assert.equal((await history(dir, 10)).length, 5);
   assert.equal(inRepo('/r/oreem-admin', '/r/oreem'), false);
+  // worktreesDir: by full path, so another repo called oreem keeps its own.
+  put('/disk/wt/r/oreem-worktrees/aw-y', 'aaaaaaaa-0006', 6000); put('/disk/wt/q/oreem-worktrees/aw-z', 'aaaaaaaa-0007', 7000);
+  assert.deepEqual((await history(dir, 10, '/r/oreem', '/disk/wt')).map((h) => h.cwd), ['/disk/wt/r/oreem-worktrees/aw-y', '/r/oreem/worktrees/aw-x', '/r/oreem-worktrees/feat', '/r/oreem']);
 });
 
 test('keptFlags keeps settings, permission mode and model, never the first prompt or session', () => {

@@ -13,6 +13,7 @@ import { Insights, runClaude } from '../src/insights.ts';
 import { parseConfig } from '../src/config.ts';
 import { createSession, runErr } from '../src/sys.ts';
 import { startServer } from '../src/server.ts';
+import { WorktreeCleanup } from '../src/worktree-cleanup.ts';
 import { ev, stubClaude, tmp } from './fixtures.ts';
 import { createServer as createNetServer } from 'node:net';
 
@@ -52,6 +53,22 @@ function setup(root: string, opts: { clients?: boolean; userSettingsPath?: strin
   return { store, emitted, cfg, stats };
 }
 const card = (store: Store, id = 'sess-1') => (store.list().find((s: any) => s.id === id) as any).card;
+
+test('worktreesDir: the worktree goes there and the cleanup finds it; a missing folder makes nothing', async () => {
+  const repo = gitRepo(), root = realpathSync(tmp()), home = tmp(), made: string[] = [];
+  const start = (worktreesDir: string) => createSession({ repo, task: 'move me', worktree: true, worktreesDir, home, setup: { enabled: false }, claudeBin: stubClaude(tmp(), 'sleep 30'), prefix: 'awtest-' });
+  await assert.rejects(start(join(root, 'unmounted')), /Is its disk mounted\?/);
+  assert.equal(git(repo, 'branch', '--list', 'aw/*').trim(), ''); assert.equal(existsSync(join(root, 'unmounted')), false);
+  const r = await start(root); made.push(r.tmuxSession);
+  try {
+    assert.equal(r.dir, join(root, `${repo}-worktrees`, r.branch!.replace(/\//g, '-')));
+    assert.equal(git(r.dir, 'branch', '--show-current').trim(), r.branch);
+    const rows = await new WorktreeCleanup({ home, repos: () => [repo], liveDirs: () => [] }).list();
+    assert.deepEqual(rows.map((x) => [x.dir, x.owned]), [[r.dir, true]]);
+  } finally { for (const t of made) try { execFileSync('tmux', ['kill-session', '-t', '=' + t]); } catch { /* already gone */ } }
+  assert.equal(parseConfig({ worktreesDir: root }).worktreesDir, root);
+  assert.throws(() => parseConfig({ worktreesDir: 'wt' }), /absolute/);
+});
 
 test('createSession: worktree on a new branch, tmux session in it', async () => {
   const repo = gitRepo();
