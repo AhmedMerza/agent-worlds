@@ -216,7 +216,7 @@ no conversation in them is offered for Resume, and a remote holds their last com
 review and test workers, which never open a request, and checkouts left on another branch or on none.
 
 Both keep a checkout that has uncommitted or untracked files, run/handoff data in `.aw/` that is not committed, hidden
-tracked-file flags, another checkout of the same branch, a process still using it, or any failed check.
+tracked-file flags, a rebase, merge or bisect that is not finished, commits made on no branch, another checkout of the same branch, a process still using it, or any failed check.
 Files git ignores go with it only when they can be remade (`vendor`, `node_modules`, build output,
 generated code, caches, Laravel logs) or are identical to the main checkout's (a copied `.env`); any other
 ignored file, such as an edited `.env`, keeps it. Name your repos' own leftovers in `config.json` to let

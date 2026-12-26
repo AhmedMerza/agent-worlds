@@ -53,7 +53,8 @@ async function remove(row: Row) {
         <template v-else>
           <button v-if="confirm !== row.dir" class="btn danger" :disabled="!!busy || loading" :aria-label="`Check and remove ${row.branch ?? row.dir}`" @click="confirm = row.dir">Check and remove…</button>
           <div v-else class="confirm wt-confirm" role="group" aria-label="Confirm worktree removal">
-            <p>Remove <bdi>{{ row.branch }}</bdi> and its local branch if every safety check passes? This folder is deleted. Its remote branch stays.</p>
+            <p v-if="row.branch">Remove <bdi>{{ row.branch }}</bdi> if every safety check passes? This folder is deleted, and its local branch too unless the agent only switched to it. The remote branch stays.</p>
+            <p v-else>Remove this folder if every safety check passes? It is on no branch; its commit stays on the remote.</p>
             <div class="actions"><button class="btn danger" :disabled="!!busy || loading" :aria-label="`Remove worktree ${row.branch ?? row.dir}`" @click="remove(row)">{{ busy === row.dir ? 'Checking safety…' : 'Remove worktree' }}</button><button class="btn" :disabled="!!busy" @click="confirm = null">Cancel</button></div>
             <p v-if="busy === row.dir" role="status">Verifying that a remote holds the commits, and the current files, before removal…</p>
           </div>
