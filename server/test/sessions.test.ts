@@ -130,7 +130,7 @@ test('POST /api/sessions validates, PWA files are public, multiple listen addres
   const calls: any[] = [];
   // a free port (the fixed test slot may be busy with another run)
   const port = await new Promise<number>((ok) => { const s = createNetServer().listen(0, '127.0.0.1', () => { const p = (s.address() as any).port; s.close(() => ok(p)); }); });
-  const cfg = { ...parseConfig({ listen: ['127.0.0.1', '127.0.0.2'], worlds: [{ id: 'web', name: 'Web', repos: [`${root}/repo-a`] }] }), port };
+  const cfg = { ...parseConfig({ listen: ['127.0.0.1', '127.0.0.2'], worlds: [{ id: 'web', name: 'Web', repos: [`${root}/repo-a`] }], worktreesDir: root }), port };
   const app = startServer(cfg, 'k'.repeat(64), {
     webDist: dist, home: root,
     createSession: async (o) => { calls.push(o); if (o.branch === 'boom') throw new Error('git worktree add failed: nope'); return { tmuxSession: 'aw-x-1', dir: o.repo, branch: null }; },
@@ -146,7 +146,7 @@ test('POST /api/sessions validates, PWA files are public, multiple listen addres
     const ok = await post({ worldId: 'web', repo: `${root}/repo-a`, task: 'do it', worktree: true });
     assert.equal(ok.status, 201);
     assert.deepEqual(await ok.json(), { tmuxSession: 'aw-x-1' });
-    assert.deepEqual({ ...calls[0], spawnDirect: undefined }, { spawnDirect: undefined, agent: 'claude', repo: `${root}/repo-a`, task: 'do it', worktree: true, branch: undefined, claudeBin: 'claude', home: root, prefix: undefined });
+    assert.deepEqual({ ...calls[0], spawnDirect: undefined }, { spawnDirect: undefined, agent: 'claude', repo: `${root}/repo-a`, task: 'do it', worktree: true, worktreesDir: cfg.worktreesDir, branch: undefined, claudeBin: 'claude', home: root, prefix: undefined });
     const bad = await post({ worldId: 'web', repo: `${root}/repo-a`, worktree: true, branch: 'boom' });
     assert.equal(bad.status, 422);
     assert.match((await bad.json()).error, /worktree add failed/);
