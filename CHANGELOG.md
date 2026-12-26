@@ -4,6 +4,10 @@
 
 Newest first. Dates are commit dates.
 
+## 2026-12-26
+- **The hourly cleanup removes far more finished worktrees.** Run notes that are committed in the repo no longer keep a folder, a folder whose agent moved to another branch or to none is no longer skipped, and a folder idle for three days goes once a remote holds its commits, merged or not. Uncommitted or unpushed work is still always kept. The server log now says which folders were removed.
+- `disposableFiles` in `config.json` names ignored files the cleanup may delete with a worktree, such as test output.
+
 ## 2026-12-24
 - **Ending a session deletes its worktree** when everything in it is pushed or merged; otherwise it is kept, and a toast says why. Before, worktrees stayed until three days after a merge.
 - **The hourly worktree cleanup works.** It never removed anything on a real machine: it kept every folder because it may not read other users' processes. Those no longer count, nor do ignored files that can be remade or a `.env` copied unchanged from the main checkout. It also looks at the processes once per sweep instead of once per folder.

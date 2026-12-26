@@ -39,7 +39,7 @@ async function remove(row: Row) {
 <template>
   <details class="worktree-list" @toggle="($event.target as HTMLDetailsElement).open && !loaded && !loading && load()">
     <summary ref="summary" :aria-label="`Worktrees for ${repo}`">Worktrees</summary>
-    <p class="why wt-policy">Agent Worlds checks its own worktrees hourly. Removal requires a matching merged request, three days since merge, a clean checkout, all commits pushed and no running process. Ignored files and run notes stay protected.</p>
+    <p class="why wt-policy">Agent Worlds checks its own worktrees hourly. They go three days after their request merged, or after three idle days once every commit is on a remote. Uncommitted work, unpushed commits, ignored files that cannot be remade, uncommitted run notes and folders in use are always kept.</p>
     <div class="actions"><button class="btn" :disabled="loading || !!busy" :aria-label="`Refresh worktrees for ${repo}`" @click="load">{{ loading ? 'Inspecting folders…' : 'Refresh worktrees' }}</button></div>
     <p v-if="loading" class="why" role="status">Reading checkout state, disk usage and running processes…</p>
     <p v-if="error" class="err" role="alert">{{ error }}</p>

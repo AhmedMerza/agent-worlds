@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readdir, readlink, realpath, lstat, readFile, mkdir, writeFile, rename, mkdtemp, rmdir, open, unlink } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, matchesGlob, resolve, sep } from 'node:path';
 import { execFile } from './child.ts';
 import { branchChange, type ForgeLookup } from './forge.ts';
 
@@ -20,7 +20,7 @@ export const CLEANUP_DELAY = 3 * 24 * 3600_000;
 const IN_USE = 'In use by a session, run or process';
 export type WorktreeRecord = { session: string; repo: string; dir: string; branch: string; baseSha: string; createdAt: number; removedAt?: number };
 export type WorktreeRow = { repo: string; dir: string; branch: string | null; head: string; owned: boolean; bytes: number | null; ageMs: number; live: boolean | null; reason: string | null; url?: string };
-export type CleanupOptions = { home: string; repos: () => string[]; liveDirs: () => string[]; /** Folders of conversations still offered for Resume: ending another session there keeps them. */ resumableDirs?: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
+export type CleanupOptions = { home: string; /** Globs of ignored files the user said may go. */ disposable?: () => string[]; repos: () => string[]; liveDirs: () => string[]; /** Folders of conversations still offered for Resume: ending another session there keeps them. */ resumableDirs?: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
 
 type CleanupJournal = {
   id: string; repo: string; dir: string; quarantine: string; branch: string; head: string;
@@ -134,14 +134,19 @@ const REBUILT_FILES = [
   /(^|\/)storage\/framework\/(cache|views|sessions|testing)\//, /\.tsbuildinfo$/, /\.pyc$/, /(^|\/)\.eslintcache$/, /(^|\/)(auto-imports|components)\.d\.ts$/,
 ];
 
+/** Run and handoff notes git does not hold. Committed ones are in the commit, which has to be on a remote anyway. */
+const hasUnsavedNotes = async (dir: string) => (await git(dir, 'status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching', '--', '.aw')) !== '';
+
 /** The first thing in the checkout that removal would lose, or null: tracked changes, new files, ignored files we cannot remake. */
-async function unsaved(repo: string, dir: string): Promise<string | null> {
+async function unsaved(repo: string, dir: string, disposable: string[] = []): Promise<string | null> {
   const entries = (await git(dir, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching')).split('\0').filter(Boolean);
   if (entries.some((e) => !e.startsWith('!! '))) return 'Uncommitted or untracked files';
   for (const entry of entries) {
     const path = entry.slice(3);
     // `path` ends in / for a folder, so a FILE called build or vendor is not taken for one.
     if (path.split('/').slice(0, -1).some((part) => REBUILT_DIRS.has(part)) || REBUILT_FILES.some((re) => re.test(path))) continue;
+    // Git names a wholly ignored folder as `dir/`; `dir/**` covers it.
+    if (disposable.some((g) => matchesGlob(path.endsWith('/') ? path + 'x' : path, g))) continue;
     const file = join(dir, path), stat = await lstat(file);
     // A link holds no data of its own; its target stays.
     if (stat.isSymbolicLink()) continue;
@@ -197,12 +202,13 @@ export class WorktreeCleanup {
     return Promise.all(names.filter((name) => name.endsWith('.json')).map(async (name) => {
       const j = JSON.parse(await readFile(join(this.journalDir(), name), 'utf8'));
       if (name !== j.id + '.json' || !['checkout', 'branch'].includes(j.phase)
-        || ![j.repo, j.dir, j.quarantine, j.branch].every((v) => typeof v === 'string' && v.length)
+        || ![j.repo, j.dir, j.quarantine].every((v) => typeof v === 'string' && v.length) || typeof j.branch !== 'string'
         || !/^[a-f0-9]{40,64}$/.test(j.head)) throw new Error(`Invalid cleanup journal: ${name}; cleanup stopped`);
       return j;
     }));
   }
   private async restoreBranch(j: CleanupJournal) {
+    if (!j.branch) return; // the checkout was on no branch
     await git(j.repo, 'update-ref', '--no-deref', `refs/heads/${j.branch}`, j.head, '').catch(async () => {
       // A competing writer (including a symbolic ref) wins. Never overwrite it.
       const ref = `refs/heads/${j.branch}`;
@@ -288,7 +294,7 @@ export class WorktreeCleanup {
           if (!dir || dir === repo || fields.includes('bare')) continue;
           const branch = fields.find((s) => s.startsWith('branch refs/heads/'))?.slice(18) ?? null;
           const head = fields.find((s) => s.startsWith('HEAD '))?.slice(5) ?? '';
-          const owned = records.some((r) => !r.removedAt && r.repo === repo && r.dir === dir && r.branch === branch)
+          const owned = records.some((r) => !r.removedAt && r.repo === repo && r.dir === dir) // whatever branch the agent moved it to
             || (dirname(dir) === `${repo}-worktrees` && basename(dir).startsWith('aw-') && !!branch?.startsWith('aw/'));
           let ageMs = 0;
           try { ageMs = Math.max(0, (this.opts.now?.() ?? Date.now()) - (await lstat(dir)).birthtimeMs); } catch { /* kept below */ }
@@ -298,22 +304,26 @@ export class WorktreeCleanup {
     }
     return rows;
   }
-  /** `verify`: 'local' reads this machine only; 'merged' also wants a request merged three days ago; 'pushed' wants the commits on a remote. */
+  /** Nothing happened in the checkout for three days: it was made, and last committed to or switched, before that. */
+  private async idle(row: WorktreeRow): Promise<boolean> {
+    if (row.ageMs < CLEANUP_DELAY || this.opts.resumableDirs?.().some((d) => inside(d, row.dir))) return false;
+    const log = await git(row.dir, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD');
+    return (this.opts.now?.() ?? Date.now()) - (await lstat(log)).mtimeMs >= CLEANUP_DELAY;
+  }
+  /** `verify`: 'local' reads this machine only; 'merged' also wants a request merged three days ago, or our own checkout idle that long
+   * with its commits on a remote; 'pushed' wants the commits on a remote. */
   private async inspect(row: WorktreeRow, verify: 'local' | 'merged' | 'pushed', scan?: ProcessScan | null): Promise<WorktreeRow> {
     const keep = (reason: string | null) => ({ ...row, reason });
     try {
       if (await realpath(row.dir) !== row.dir || !(await lstat(row.dir)).isDirectory()) return keep('Worktree path changed');
       row.live = this.opts.liveDirs().some((d) => inside(d, row.dir)) || await processUse(row.dir, this.opts.procRoot, scan);
       if (row.live !== false) return keep(row.live ? IN_USE : 'Cannot verify running processes');
-      if (!row.branch) return keep('Detached HEAD');
-      const attached = await branchCheckouts(row.repo, row.branch);
+      const attached = row.branch ? await branchCheckouts(row.repo, row.branch) : [row.dir];
       if (attached.length !== 1 || attached[0] !== row.dir) return keep('Local branch is checked out elsewhere');
       if ((await git(row.dir, 'rev-parse', '--show-toplevel')) !== row.dir) return keep('Worktree path changed');
       if ((await git(row.dir, 'ls-files', '-v')).split('\n').some((line) => /^[a-zS]/.test(line))) return keep('Tracked files hide changes from Git status');
-      // Even tracked run/handoff notes must survive cleanup.
-      try { if ((await readdir(join(row.dir, '.aw'))).length) return keep('Run or handoff data in .aw/'); }
-      catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return keep('Cannot inspect .aw/ data'); }
-      const lost = await unsaved(row.repo, row.dir);
+      if (await hasUnsavedNotes(row.dir)) return keep('Run or handoff data in .aw/');
+      const lost = await unsaved(row.repo, row.dir, this.opts.disposable?.());
       if (lost) return keep(lost);
       if (verify === 'local') return keep(null);
       if (verify === 'pushed') {
@@ -321,8 +331,10 @@ export class WorktreeCleanup {
         const merged = await this.forgeChange(row).catch(() => null);
         return keep(merged?.change?.state === 'merged' && merged.change.headSha === row.head ? null : 'Its last commits were not found on any remote');
       }
-      const { remotes, target, change } = await this.forgeChange(row);
+      if (row.owned && await this.idle(row) && await this.onRemote(row)) return keep(null);
       this.asked.set(row.dir, { head: row.head, at: this.opts.now?.() ?? Date.now() });
+      if (!row.branch) return keep('Detached HEAD: not idle for three days, or its commit is on no remote');
+      const { remotes, target, change } = await this.forgeChange(row);
       if (!target) return keep('No forge remote');
       if (!change) return keep('Cannot verify a unique forge change');
       row.url = change.url;
@@ -421,6 +433,7 @@ export class WorktreeCleanup {
       if (!row.owned && !explicit && !ended) return { removed: false, reason: 'Not an Agent Worlds worktree; explicit removal required' };
       const checked = await this.inspect(row, ended ? 'pushed' : 'merged', scan);
       if (checked.reason) return { removed: false, reason: checked.reason };
+      const made = ended ?? (await this.records()).find((r) => !r.removedAt && r.repo === row.repo && r.dir === dir);
       let quarantine: string | undefined;
       let staging: string | undefined;
       let journal: CleanupJournal | undefined;
@@ -445,14 +458,14 @@ export class WorktreeCleanup {
         // These checks alone cannot protect ignored files written before removal.
         if (this.opts.liveDirs().some((d) => inside(d, dir)) || await processUse(dir, this.opts.procRoot) !== false
           || (await git(dir, 'ls-files', '-v')).split('\n').some((line) => /^[a-zS]/.test(line))
-          || (await readdir(join(dir, '.aw')).catch((e) => { if (e.code === 'ENOENT') return []; throw e; })).length
-          || await unsaved(row.repo, dir)
+          || await hasUnsavedNotes(dir)
+          || await unsaved(row.repo, dir, this.opts.disposable?.())
           || (await git(dir, 'rev-parse', 'HEAD')) !== row.head
-          || (await git(dir, 'branch', '--show-current')) !== row.branch) return { removed: false, reason: 'Worktree changed during checks' };
+          || (await git(dir, 'branch', '--show-current')) !== (row.branch ?? '')) return { removed: false, reason: 'Worktree changed during checks' };
         await this.opts.step?.('beforeQuarantine', dir);
         staging = await mkdtemp(join(dirname(dir), `.aw-removing-${basename(dir)}-`));
         const moved = join(staging, 'checkout');
-        journal = { id: randomUUID(), repo: row.repo, dir, quarantine: moved, branch: row.branch!, head: row.head, phase: 'checkout' };
+        journal = { id: randomUUID(), repo: row.repo, dir, quarantine: moved, branch: row.branch ?? '', head: row.head, phase: 'checkout' };
         await this.saveJournal(journal);
         await gitFor(REMOVE_TIMEOUT_MS, row.repo, 'worktree', 'move', '--', dir, moved); // Same filesystem; NEVER --force.
         quarantine = moved;
@@ -462,7 +475,7 @@ export class WorktreeCleanup {
         const final = await this.inspect({ ...row, dir: moved }, 'local');
         if (final.reason || this.opts.liveDirs().some((d) => inside(d, dir))
           || (await git(moved, 'rev-parse', 'HEAD')) !== row.head
-          || (await git(moved, 'branch', '--show-current')) !== row.branch) {
+          || (await git(moved, 'branch', '--show-current')) !== (row.branch ?? '')) {
           await restore();
           return { removed: false, reason: final.reason ?? 'Worktree changed during checks' };
         }
@@ -475,7 +488,8 @@ export class WorktreeCleanup {
         try {
           // Atomic compare-and-delete: an external ref update must never lose its new commits.
           // An agent may have switched to a branch it did not make here (dev, a colleague's): that one is not ours to delete.
-          if (ended && row.branch !== ended.branch) note = `Worktree removed; local branch ${row.branch} kept`;
+          if (!row.branch) note = 'Worktree removed; it was on no branch';
+          else if (made && row.branch !== made.branch) note = `Worktree removed; local branch ${row.branch} kept`;
           else if ((await branchCheckouts(row.repo, row.branch!)).length) note = 'Worktree removed; local branch kept because it is checked out elsewhere';
           else {
             await this.opts.step?.('beforeBranchDelete', dir);

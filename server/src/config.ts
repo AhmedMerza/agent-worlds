@@ -26,6 +26,8 @@ export type Config = {
   spawnAgents?: SpawnAgents;
   /** The Python that runs stt/transcribe.py for voice captures (needs faster-whisper); <home>/stt-venv/bin/python when unset. */
   sttPython?: string;
+  /** Files git ignores that worktree cleanup may delete, as globs from the checkout's top (test output, generated files). */
+  disposableFiles?: string[];
 };
 
 export const DEFAULTS: Config = {
@@ -68,6 +70,11 @@ export function parseConfig(raw: unknown): Config {
   cfg.claudeBin = str('claudeBin') ?? cfg.claudeBin;
   const sttPython = str('sttPython');
   if (sttPython) cfg.sttPython = sttPython;
+  if (r.disposableFiles !== undefined) {
+    // A glob for everything would switch the protection of ignored files off.
+    if (!Array.isArray(r.disposableFiles) || r.disposableFiles.some((g) => typeof g !== 'string' || !/^[^*?[{/!][^/]*\/?/.test(g) || g.includes('..'))) throw new Error('disposableFiles must be an array of paths or globs inside a checkout that start with a name, such as "ci-results/**"');
+    cfg.disposableFiles = r.disposableFiles as string[];
+  }
   cfg.defaultAgent = str('defaultAgent');
   cfg.defaultProvider = str('defaultProvider');
   if (r.spawnAgents !== undefined && r.spawnAgents !== null) cfg.spawnAgents = parseSpawnAgents(r.spawnAgents);

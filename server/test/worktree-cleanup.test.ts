@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { rmSync, mkdirSync, writeFileSync, existsSync, symlinkSync, readFileSync, chmodSync, readdirSync } from 'node:fs';
+import { rmSync, mkdirSync, writeFileSync, existsSync, symlinkSync, readFileSync, chmodSync, readdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmp } from './fixtures.ts';
 import { WorktreeCleanup, CLEANUP_DELAY, recordWorktree, processUse } from '../src/worktree-cleanup.ts';
@@ -48,7 +48,6 @@ const keeps: [string, (f: Awaited<ReturnType<typeof fixture>>) => void | Promise
   ['untracked file', (f) => { writeFileSync(join(f.dir, 'new-file'), 'unsaved'); }],
   ['ignored file', (f) => { writeFileSync(join(f.dir, 'ignored'), 'secret'); }],
   ['run or handoff data', (f) => { mkdirSync(join(f.dir, '.aw')); writeFileSync(join(f.dir, '.aw', 'handoff.md'), 'notes'); }],
-  ['tracked run data', (f) => { mkdirSync(join(f.dir, '.aw')); writeFileSync(join(f.dir, '.aw', 'handoff.md'), 'notes'); git(f.dir, 'add', '-f', '.aw'); git(f.dir, 'commit', '-m', 'notes'); git(f.dir, 'push'); f.change({ headSha: git(f.dir, 'rev-parse', 'HEAD') }); }],
   ['unpushed commit', (f) => { writeFileSync(join(f.dir, 'file'), 'local'); git(f.dir, 'commit', '-am', 'local'); f.change({ headSha: git(f.dir, 'rev-parse', 'HEAD') }); }],
   ['merged at another SHA', (f) => { f.change({ headSha: git(f.repo, 'rev-parse', 'main') }); }],
   ['less than three days', (f) => { f.change({ mergedAt: new Date(f.now - CLEANUP_DELAY + 1).toISOString() }); }],
@@ -66,7 +65,7 @@ for (const [name, mutate] of keeps) test(`keeps ${name} with real git`, async ()
   assert.ok(result.reason);
   if (['dirty tracked file', 'untracked file'].includes(name)) assert.equal(result.reason, 'Uncommitted or untracked files');
   if (name === 'ignored file') assert.equal(result.reason, 'Ignored files that may not be rebuildable: ignored');
-  if (['run or handoff data', 'tracked run data'].includes(name)) assert.equal(result.reason, 'Run or handoff data in .aw/');
+  if (name === 'run or handoff data') assert.equal(result.reason, 'Run or handoff data in .aw/');
   if (name === 'live managed session or run' || name === 'live process cwd') assert.equal(result.reason, 'In use by a session, run or process');
   if (name === 'assume-unchanged tracked file' || name === 'skip-worktree tracked file') assert.equal(result.reason, 'Tracked files hide changes from Git status');
   if (name === 'process scan unavailable') assert.equal(result.reason, 'Cannot verify running processes');
@@ -679,4 +678,74 @@ test('sweep asks the forge about an unmerged checkout once a day, and again at o
   now += 24 * 3600_000; await cleaner.sweep(); assert.equal(asks, 2);
   writeFileSync(join(f.dir, 'file'), 'more'); git(f.dir, 'commit', '-am', 'more'); await cleaner.sweep(); assert.equal(asks, 3);
   assert.equal((await cleaner.remove(f.dir)).removed, false); assert.equal(asks, 4, 'a click always asks');
+});
+
+// The hourly sweep, for checkouts whose session ended without a merge, or before ending one deleted it.
+const DAY = 24 * 3600_000;
+const later = (f: Awaited<ReturnType<typeof fixture>>, days: number, resumable: string[] = []) => new WorktreeCleanup({ home: f.home, repos: () => [f.repo],
+  liveDirs: () => f.live, resumableDirs: () => resumable, procRoot: f.proc, now: () => Date.now() + days * DAY, forge: async () => null });
+test('sweep: our own checkout idle for three days goes once a remote holds its commits, merged or not', async () => {
+  const f = await fixture();
+  assert.equal((await later(f, 2).sweep())[0].removed, false);
+  assert.equal((await later(f, 4, [f.dir]).sweep())[0].removed, false, 'still offered for Resume');
+  assert.deepEqual(await later(f, 4).sweep(), [{ dir: f.dir, removed: true, reason: null }]);
+  assert.equal(existsSync(f.dir), false);
+});
+test('sweep: idle but unpushed, dirty or in use is kept', async () => {
+  const f = await fixture();
+  f.live.push(f.dir); assert.equal((await later(f, 9).sweep())[0].removed, false); f.live.length = 0;
+  writeFileSync(join(f.dir, 'new-file'), 'x'); assert.equal((await later(f, 9).sweep())[0].reason, 'Uncommitted or untracked files'); rmSync(join(f.dir, 'new-file'));
+  git(f.dir, 'commit', '--allow-empty', '-m', 'local'); assert.equal((await later(f, 9).sweep())[0].removed, false);
+  assert.ok(existsSync(f.dir));
+});
+test('sweep: a click on a checkout we did not make still needs the merge', async () => {
+  const f = await fixture(false); assert.equal((await later(f, 9).remove(f.dir, true)).removed, false);
+});
+test('sweep: a commit made long after the checkout restarts the three days', async () => {
+  const f = await fixture(); const log = git(f.dir, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD');
+  utimesSync(log, new Date(Date.now() + 8 * DAY), new Date(Date.now() + 8 * DAY));
+  assert.equal((await later(f, 9).sweep())[0].removed, false);
+});
+test('run notes committed in the repo do not keep a checkout; changed or new ones do', async () => {
+  const f = await fixture();
+  mkdirSync(join(f.dir, '.aw')); writeFileSync(join(f.dir, '.aw', 'plan.md'), 'notes');
+  git(f.dir, 'add', '-f', '.aw'); git(f.dir, 'commit', '-m', 'notes'); git(f.dir, 'push');
+  writeFileSync(join(f.dir, '.aw', 'build'), 'new'); assert.equal((await later(f, 4).sweep())[0].reason, 'Run or handoff data in .aw/'); rmSync(join(f.dir, '.aw', 'build'));
+  writeFileSync(join(f.dir, '.aw', 'plan.md'), 'edited'); assert.equal((await later(f, 4).sweep())[0].reason, 'Run or handoff data in .aw/'); git(f.dir, 'checkout', '.aw');
+  assert.equal((await later(f, 4).sweep())[0].removed, true);
+});
+test('sweep: a recorded checkout the agent moved to another branch goes, that branch stays', async () => {
+  const f = await fixture(); await record(f);
+  git(f.dir, 'switch', '-c', 'feat'); git(f.dir, 'push', '-u', 'origin', 'feat');
+  const [r] = await later(f, 4).sweep();
+  assert.equal(r.removed, true); assert.equal(existsSync(f.dir), false); assert.equal(git(f.repo, 'rev-parse', 'refs/heads/feat'), f.head);
+});
+test('sweep: a recorded checkout on no branch goes only when a remote holds its commit', async () => {
+  const f = await fixture(); await record(f); git(f.dir, 'switch', '--detach');
+  git(f.dir, 'commit', '--allow-empty', '-m', 'loose'); assert.match((await later(f, 4).sweep())[0].reason!, /^Detached HEAD/); assert.ok(existsSync(f.dir));
+  git(f.dir, 'reset', '--hard', f.head);
+  assert.equal((await later(f, 4).sweep())[0].removed, true); assert.equal(existsSync(f.dir), false);
+  assert.equal(git(f.repo, 'rev-parse', `refs/heads/${f.branch}`), f.head); assert.deepEqual(readdirSync(join(f.home, 'worktree-cleanup')), []);
+});
+test('crash while removing a checkout on no branch: it comes back on the next start', async () => {
+  const f = await fixture(); await record(f); git(f.dir, 'switch', '--detach');
+  const crashing = new WorktreeCleanup({ home: f.home, repos: () => [f.repo], liveDirs: () => [], procRoot: f.proc, now: () => Date.now() + 4 * DAY, forge: async () => null,
+    step: (s) => s === 'afterQuarantine' ? new Promise(() => {}) : undefined });
+  void crashing.sweep(); while (existsSync(f.dir)) await new Promise((ok) => setTimeout(ok, 20));
+  await new Promise((ok) => setTimeout(ok, 100));
+  await later(f, 4).reconcile();
+  assert.ok(existsSync(f.dir)); assert.equal(git(f.dir, 'status', '--porcelain'), ''); assert.deepEqual(readdirSync(join(f.home, 'worktree-cleanup')), []);
+});
+test('disposableFiles lets only the named ignored files go, folders included', async () => {
+  const f = await fixture(); writeFileSync(join(f.repo, '.git', 'info', 'exclude'), 'out/\nauth*.json\n');
+  mkdirSync(join(f.dir, 'out', 'deep'), { recursive: true }); writeFileSync(join(f.dir, 'out', 'deep', 'a'), 'x'); writeFileSync(join(f.dir, 'auth-1.json'), 'x'); writeFileSync(join(f.dir, 'ignored'), 'secret');
+  const cleaner = (disposable: string[]) => new WorktreeCleanup({ home: f.home, repos: () => [f.repo], liveDirs: () => [], procRoot: f.proc, now: () => Date.now() + 4 * DAY, forge: async () => null, disposable: () => disposable });
+  assert.match((await cleaner(['out/**']).sweep())[0].reason!, /auth-1/);
+  assert.match((await cleaner(['out/**', 'auth*.json']).sweep())[0].reason!, /: ignored$/);
+  rmSync(join(f.dir, 'ignored')); assert.equal((await cleaner(['out/**', 'auth*.json']).sweep())[0].removed, true);
+});
+test('disposableFiles refuses a glob for everything', async () => {
+  const { parseConfig } = await import('../src/config.ts');
+  assert.deepEqual(parseConfig({ disposableFiles: ['ci-results/**', 'storage/auth*.json'] }).disposableFiles, ['ci-results/**', 'storage/auth*.json']);
+  for (const bad of ['**', '*', '/etc/**', '../x', '{a,b}', '!a', '']) assert.throws(() => parseConfig({ disposableFiles: [bad] }), /disposableFiles/);
 });
