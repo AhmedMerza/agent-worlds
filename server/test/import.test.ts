@@ -407,7 +407,9 @@ test('attach listing: our prefix only, number or name picks, server state when r
   const repo = tmp();
   const r = await createSession({ repo, worktree: false, claudeBin: bin, prefix: 'awtest-ls-' });
   try {
-    const rows = await awSessions('awtest-ls-', tmp());
+    let rows = await awSessions('awtest-ls-', tmp());
+    // tmux names its own folder until the new shell has moved to the session's
+    for (let i = 0; i < 100 && rows[0]?.path !== repo; i++) { await sleep(20); rows = await awSessions('awtest-ls-', tmp()); }
     assert.deepEqual(rows.map((x) => [x.name, x.path, x.state]), [[r.tmuxSession, repo, null]]);
     assert.match(formatRows(rows), new RegExp(`^ 1  ${r.tmuxSession}\\s+-\\s+${repo.replace(/[/.]/g, '\\$&')}$`));
     assert.equal(pick('1', rows)?.name, r.tmuxSession);
