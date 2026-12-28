@@ -234,15 +234,20 @@ branch. Recent-session and restart-resume entries for a removed folder disappear
 ### Ultrawide and phone
 
 The layout uses the whole screen. On an ultrawide monitor you get rooms, a full-height terminal
-and the inbox side by side; on a phone it collapses to Chats / Rooms / Terminal tabs so you can
-answer cards one-handed.
+and the inbox side by side.
+
+On a phone everything is within thumb reach. The bar at the bottom has **Chats**, **Rooms**, **+** (a new
+chat), **Capture** and **More** (runs, recent sessions, worlds, devices, sound and notifications). An open
+session fills the screen with its **Chat**, **Terminal**, **Changes** and **Details** one tap apart, and
+**⋮** holds what you can do with it: catch up, rename, move, restart, end. **Needs you** at the top of
+Chats shows the requests themselves, so you can answer several without opening each chat.
 
 ### Chats
 
 **Chats** lists every session like a messaging app: the ones that need you first, then the latest.
 Each row shows what the session is doing or asking. Open one to read the conversation as messages
 (each run of tool calls folds into one "6 steps" line), answer its card, and type to it. On a phone
-the chat takes the whole screen and Back returns to the list; on a wide screen, **World / Chats**
+Back returns to the list, and the magnifier finds a chat by name, repo, branch or task; on a wide screen, **World / Chats**
 switches the left side and **Chat / Terminal** switches the session's panel. The chat reads Claude
 Code and Codex conversations; other agents open in their terminal.
 
@@ -250,7 +255,7 @@ Code and Codex conversations; other agents open in their terminal.
 
 ![Ultrawide layout: rooms, terminal and inbox side by side](docs/media/ultrawide.png)
 
-<img src="docs/media/phone.png" alt="Phone layout with the inbox tab open" width="280">
+<img src="docs/media/phone.png" alt="Needs you on a phone: each request with Allow once and Deny, above the bottom bar" width="280">
 
 ### Connect a phone or computer
 

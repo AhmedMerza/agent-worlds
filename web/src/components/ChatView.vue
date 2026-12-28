@@ -10,7 +10,7 @@ import { usageText } from '../hq'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Turn } from '../types'
 import { NEEDS_YOU, changeSummary, agentLabel, agentName, cardLive, cardKey, chatItems, chatPreview, hasChat, nameOf, nextChat, stateLabel, typingWaits } from '../logic'
-import { state, selected as s, worldOf, needsYou, sessionConversation, sendInput, focusTerminal, openChat, skipped, chatRun, showToast, ui } from '../store'
+import { state, selected as s, worldOf, needsYou, sessionConversation, sendInput, focusTerminal, openChat, skipped, chatRun, showToast, phone, ui } from '../store'
 import { renderMarkdown } from '../markdown'
 import CardActions from './CardActions.vue'
 import AskedLead from './AskedLead.vue'
@@ -19,9 +19,7 @@ import ChatComposer from './ChatComposer.vue'
 import ChatMessage from './ChatMessage.vue'
 import ImageViewer from './ImageViewer.vue'
 
-/** The selected session as a conversation, read from its transcript and refetched as it changes. `back`: show a back button (phone). */
-defineProps<{ back?: boolean }>()
-const emit = defineEmits<{ back: [] }>()
+/** The selected session as a conversation, read from its transcript and refetched as it changes. On a phone its header is PhoneSession. */
 
 const world = computed(() => (s.value ? worldOf(s.value) : undefined))
 const changes = computed(() => (s.value ? changeSummary(s.value) : null))
@@ -37,7 +35,9 @@ const card = computed(() => (s.value?.card && (NEEDS_YOU.includes(s.value.state)
 /** Started in a terminal of your own: nothing here can type into it. */
 const noTerminal = computed(() => !!s.value && !s.value.tmux && !s.value.direct)
 const holdsInput = computed(() => noTerminal.value || (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
-const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (s.value?.state === 'working' ? 'Message (it reads this when it can)' : 'Message')
+/** Agents whose commands "/" lists here. */
+const canList = computed(() => ['claude', 'codex'].includes(s.value?.agent ?? 'claude'))
+const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (canList.value ? 'Message, or / for commands' : 'Message')
   : card.value && !cardLive(card.value) ? 'Answer its request in its terminal first' : 'Answer its request above first')
 
 /** The photo open large. Kept here, not in its message: that one is redrawn when the agent reads it. */
@@ -149,8 +149,7 @@ async function send(t: string): Promise<boolean> {
 
 <template>
   <section class="term chat" aria-label="Session chat" :style="{ '--tint': world?.color ?? 'var(--idle)' }">
-    <div class="term-head">
-      <button v-if="back" class="hdr-btn chat-back" aria-label="Back to chats" @click="emit('back')">←</button>
+    <div v-if="!phone" class="term-head">
       <template v-if="s">
         <span :class="['dot', s.state]" /><b>{{ nameOf(s) }}</b><span v-if="agentLabel(s)" class="tag">{{ agentLabel(s) }}</span> <span class="chat-world">{{ world?.name }} ·</span> {{ stateLabel(s, state.now) }}
         <span v-if="s.branch" class="tag">{{ s.branch }}</span>

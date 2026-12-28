@@ -2,17 +2,19 @@
 import { computed, nextTick, ref } from 'vue'
 import type { Session } from '../types'
 import { agentName, changeSummary, ctxColor, nameOf, nowText, stateLabel, NEEDS_YOU, teamOf } from '../logic'
-import { state, select, focusTerminal, renameSession, showToast, teamRoles, ui } from '../store'
+import { state, select, focusTerminal, openChat, phone, renameSession, showToast, teamRoles, ui, type PhoneView } from '../store'
 import ReportsTo from './ReportsTo.vue'
 import { tokenText, usageTotal } from '../hq'
 
 /** One person's card in a room (HQ and Classic): what it is doing, its context and tokens; Chat slides its conversation in from the right. */
 const props = defineProps<{ s: Session }>()
 const changes = computed(() => changeSummary(props.s))
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [] }>()
 // This card's session, even if a shortcut or another view picked someone else since it opened.
-const chat = () => { select(props.s.id); ui.chatDrawer = true }
-function terminal() { select(props.s.id); ui.chatDrawer = false; focusTerminal() }
+const chat = () => { if (phone.value) return onPhone('chat'); select(props.s.id); ui.chatDrawer = true }
+function terminal() { if (phone.value) return onPhone('term'); select(props.s.id); ui.chatDrawer = false; focusTerminal() }
+/** A phone has one place for a session: the card gives way to it. */
+function onPhone(v: PhoneView) { emit('close'); openChat(props.s.id); ui.phoneView = v }
 const renaming = ref(false)
 const draft = ref('')
 const renameIn = ref<HTMLInputElement | null>(null)
@@ -64,7 +66,7 @@ async function saveRename() {
       <div class="actions">
         <button :class="['btn', { primary: NEEDS_YOU.includes(s.state) }]" @click="chat">Chat</button>
         <button v-if="s.tmux || s.direct" class="btn" @click="terminal">Terminal</button>
-        <button v-if="changes" class="btn" @click="ui.changes = s.id">Changes</button>
+        <button v-if="changes" class="btn" @click="phone ? onPhone('changes') : (ui.changes = s.id)">Changes</button>
       </div>
     </template>
   </section></Teleport>

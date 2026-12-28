@@ -92,7 +92,6 @@ function pick(c: Command) {
   draft.text = c.name + ' '
   void nextTick(() => { box.value?.focus(); box.value?.setSelectionRange(draft.text.length, draft.text.length) })
 }
-function startCommand() { draft.text = '/'; box.value?.focus() }
 function step(by: number) {
   active.value = (active.value + by + found.value.length) % found.value.length
   void nextTick(() => listEl.value?.children[active.value]?.scrollIntoView({ block: 'nearest' }))
@@ -170,7 +169,6 @@ function onKey(e: KeyboardEvent) {
     <button v-if="!disabled" type="button" class="btn tool" aria-label="Attach a photo or video" title="Attach a photo or video" @click="picker?.click()">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.6 8.6a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 0 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.9l7.9-7.8" /></svg>
     </button>
-    <button v-if="!disabled && !draft.text" type="button" class="btn tool" aria-label="Commands" title="Commands" @mousedown.prevent @click="startCommand">/</button>
     <textarea
       ref="box" v-model="draft.text" rows="1" dir="auto" enterkeyhint="send" aria-autocomplete="list" :aria-controls="menu ? 'chat-cmds' : undefined" :aria-activedescendant="menu && found.length ? `chat-cmd-${active}` : undefined"
       :aria-label="`Message ${nameOf(s)}`" :placeholder="hint" :disabled="disabled" @keydown="onKey" @paste="onPaste"
