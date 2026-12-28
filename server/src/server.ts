@@ -37,6 +37,7 @@ import { newRun, stepPrompt, excludeRunFiles, isStepKind, loadRuns, saveRuns, re
 import { Recovery, type RecoverableSession } from './recovery.ts';
 import { Captures, transcribeWith, extractWith, audioExt, saveStream, MAX_AUDIO, type Transcribe, type Extract, type FileIssue } from './captures.ts';
 import { fileIssue as ghGlabFileIssue } from './issues.ts';
+import { Merges, Todos, WorkLog, type Run as UpdatesRun, type Seen } from './updates.ts';
 
 /** How long a PermissionRequest is held for the GUI. Must stay below the hook `timeout` (3600 s) printed by `hooks --print`. */
 export const HOLD_MS = 3540_000;
@@ -89,6 +90,8 @@ type Opts = {
   detectFirewall?: () => Promise<'firewalld' | 'ufw' | null>;
   /** Voice capture: speech to text, text to items, an item to an issue; tests stub all three. */
   transcribe?: Transcribe; extract?: Extract; fileIssue?: FileIssue;
+  /** Runs git, gh and glab for the Updates page; tests stub it. */
+  updatesRun?: UpdatesRun;
 };
 
 /** This browser's id (aw_dev), only in the shape this server makes, so it is safe as a key. */
@@ -322,6 +325,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         lastPrompt: typeof s.lastPrompt === 'string' ? s.lastPrompt : null, updatedAt: Number(s.updatedAt) || Date.now(),
       });
       if (typeof s.id === 'string') resuming.delete(s.id);
+      // Not while shutting down: every session is removed then, and nothing worked.
+      if (!closing) { work.see(msg.session as Seen); todos.see(msg.session as Seen); }
     }
     if (msg.type === 'session-removed' && msg.id?.startsWith('starting:')) {
       const terminal = msg.id.slice('starting:'.length);
@@ -409,6 +414,22 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   }, broadcast);
   insights = new Insights(store, cfg.claudeBin, { summarise: opts.summarise, contextLimit: cfg.contextLimit });
   const allRepos = () => cfg.worlds.flatMap((w) => w.repos);
+  const work = new WorkLog(join(home, 'work.json'));
+  const todos = new Todos(join(home, 'todos.json'), {
+    repos: allRepos, onChange: (todo) => broadcast({ type: 'todo', todo }), onRemove: (id) => broadcast({ type: 'todo-removed', id }),
+  });
+  const merges = new Merges(allRepos, opts.updatesRun);
+  /** Ticks to-dos whose pull request was merged, whatever period anyone is looking at. Asks nothing while none is followed. */
+  let tickedTo = 0;
+  const tickTodos = async () => {
+    const since = todos.since(), to = Date.now();
+    if (since === null) return;
+    // From the last full answer on, less an hour: a site may list a merge late.
+    const from = Math.max(since, Math.min(tickedTo, to) - 3600_000);
+    const [{ changes, errors }, { projects }] = await Promise.all([merges.between(from, to), merges.where()]);
+    todos.tick(changes, projects);
+    if (!errors.length) tickedTo = to;
+  };
   const captures = new Captures(join(home, 'captures.json'), join(home, 'captures'), {
     transcribe: opts.transcribe ?? transcribeWith(cfg.sttPython ?? join(home, 'stt-venv', 'bin', 'python')),
     extract: opts.extract ?? extractWith(cfg.claudeBin),
@@ -947,7 +968,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const result = await cleanup.remove(b.dir, true);
       return send(res, result.removed ? 200 : 409, result);
     }
-    if (method === 'GET' && url.pathname === '/api/state') return send(res, 200, { worlds: cfg.worlds, sessions: store.list(), recoverable: recoverable(), unmanaged, runs: [...runs.values()], captures: captures.list() });
+    if (method === 'GET' && url.pathname === '/api/state') return send(res, 200, { worlds: cfg.worlds, sessions: store.list(), recoverable: recoverable(), unmanaged, runs: [...runs.values()], captures: captures.list(), todos: todos.list() });
     if (method === 'GET' && url.pathname === '/api/history') {
       const n = Number(url.searchParams.get('limit') ?? 50);
       const limit = Number.isInteger(n) && n > 0 ? Math.min(n, 200) : 50;
@@ -1203,8 +1224,13 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         provider = { id: b.provider as string, auth: p.auth, ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}), model: (b.model as string | undefined) ?? p.model, key };
         via = `${p.name} · ${provider.model}`;
       }
+      if (b.todo !== undefined && (typeof b.todo !== 'string' || !todos.get(b.todo))) return send(res, 400, { error: 'that to-do is gone' });
       try {
         const r = await launch({ agent, ...(provider ? { provider } : {}), repo: b.repo, task: (b.task as string) ?? '', worktree: b.worktree === true, branch: (b.branch as string) || undefined, ...(b.permissionMode !== undefined ? { permissionMode: b.permissionMode as string } : {}), ...(b.codexUnrestricted !== undefined ? { codexUnrestricted: b.codexUnrestricted as boolean } : {}), via });
+        if (b.todo) {
+          todos.begin(b.todo as string, r.tmuxSession, b.repo);
+          for (const s of store.sessions.values()) todos.see(s); // its first hook may have come before launch returned
+        }
         return send(res, 201, { tmuxSession: r.tmuxSession });
       } catch (e) { return send(res, 422, { error: (e as Error).message }); }
     }
@@ -1328,6 +1354,34 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (!s) return send(res, 404, { error: 'no such session' });
       return send(res, 200, { commands: await listCommands(s.agent, s.cwd, { claude: dirname(cfg.claudeProjectsDir), codex: codexHome, user: homedir() }) });
     }
+
+    // Updates: what was merged and worked on from..to (ms), and your to-dos.
+    if (url.pathname === '/api/updates' && method === 'GET') {
+      const from = Number(url.searchParams.get('from')), to = Number(url.searchParams.get('to'));
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from <= 0 || to <= from || to - from > 366 * 24 * 3600_000) return send(res, 400, { error: 'pick a period of at most a year' });
+      const [{ changes, errors }, { projects }] = await Promise.all([merges.between(from, to), merges.where()]);
+      void tickTodos().catch(() => {}); // the page shows a site that fails; a tick arrives by itself
+      // Work whose branch was merged in the period is already told by its pull request.
+      const merged = (w: { repo: string; branches: string[] }) => changes.some((c) => w.branches.includes(c.branch) && projects.get(w.repo)?.has(c.project));
+      return send(res, 200, { changes, errors, work: work.between(from, to).filter((w) => !merged(w)) });
+    }
+    if (url.pathname === '/api/updates/picture' && method === 'GET') {
+      const pic = await merges.picture(url.searchParams.get('url') ?? '').catch(() => null);
+      if (!pic) return send(res, 404, { error: 'that picture could not be loaded' });
+      res.writeHead(200, { 'content-type': pic.type, 'content-length': pic.data.length, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+      res.end(pic.data);
+      return;
+    }
+    if (url.pathname === '/api/todos' && method === 'POST') {
+      const r = todos.add(await readBody(req));
+      return typeof r === 'string' ? send(res, 400, { error: r }) : send(res, 201, { todo: r });
+    }
+    const todom = url.pathname.match(/^\/api\/todos\/([\w-]+)$/);
+    if (todom && method === 'PATCH') {
+      const r = todos.edit(todom[1], await readBody(req));
+      return typeof r === 'string' ? send(res, /^no such/.test(r) ? 404 : 400, { error: r }) : send(res, 200, { todo: r });
+    }
+    if (todom && method === 'DELETE') return todos.remove(todom[1]) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'no such to-do' });
 
     // Voice capture: a recording, transcribed on this machine, split into items you file as issues one by one.
     if (url.pathname === '/api/captures' && method === 'GET') return send(res, 200, { captures: captures.list() });
@@ -1465,7 +1519,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         flushViews(); // a view still waiting is older than the snapshot: it must not arrive after it
         // After a restart an idle session sends no hook event, so its Changes list is read when a page connects.
         for (const s of store.sessions.values()) if (!insights?.changesRead.has(s.id)) insights?.scheduleChanges(s);
-        ws.send(JSON.stringify({ type: 'snapshot', worlds: cfg.worlds, sessions: store.list(), recoverable: recoverable(), unmanaged, update, tmux, runs: [...runs.values()], captures: captures.list() }));
+        ws.send(JSON.stringify({ type: 'snapshot', worlds: cfg.worlds, sessions: store.list(), recoverable: recoverable(), unmanaged, update, tmux, runs: [...runs.values()], captures: captures.list(), todos: todos.list() }));
       });
     }
     if (url.pathname === '/pty') {
@@ -2027,6 +2081,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const servers = cfg.listen.map(() => withUploadTimeout(createServer(onRequest)).on('upgrade', onUpgrade));
 
   let sweeper: NodeJS.Timeout | null = null;
+  let todoTimer: NodeJS.Timeout | null = null;
   let interrupts: NodeJS.Timeout | null = null;
   let scanner: NodeJS.Timeout | null = null;
   let heartbeat: NodeJS.Timeout | null = null;
@@ -2047,6 +2102,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       cleanupTimer = setInterval(() => { void cleanupNow(); }, 3600_000);
       cleanupTimer.unref();
       sweeper = setInterval(sweepNow, 15_000);
+      todoTimer = setInterval(() => { void tickTodos().catch(() => {}); }, 5 * 60_000);
       sweeper.unref();
       interrupts = setInterval(() => { void refreshSetups(); void store.checkInterrupts(); void store.checkCodexPrompts(sys.capturePane); store.checkBusy(); void deliverMail(); }, 2_000);
       interrupts.unref();
@@ -2069,6 +2125,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     close(): Promise<void> {
       closing = true;
       if (sweeper) clearInterval(sweeper);
+      if (todoTimer) clearInterval(todoTimer);
       if (interrupts) clearInterval(interrupts);
       if (scanner) clearInterval(scanner);
       if (heartbeat) clearInterval(heartbeat);
@@ -2077,6 +2134,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       stopWatch?.();
       direct.killAll();
       for (const s of [...store.sessions.values()]) store.remove(s);
+      work.flush();
       for (const s of liveScreens) s.stop();
       for (const c of [...wss.clients, ...ptys.clients, ...screens.clients]) c.terminate();
       access.flush();

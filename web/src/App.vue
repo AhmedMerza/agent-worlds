@@ -14,12 +14,15 @@ import WorldsPanel from './components/WorldsPanel.vue'
 import PhoneBar from './components/PhoneBar.vue'
 import PhoneSession from './components/PhoneSession.vue'
 import PhoneDialog from './components/PhoneDialog.vue'
+import UpdatesPage from './components/UpdatesPage.vue'
 import DevicesPage from './components/DevicesPage.vue'
 import PutInWorldDialog from './components/PutInWorldDialog.vue'
 import MoveSessionDialog from './components/MoveSessionDialog.vue'
 import RecentDialog from './components/RecentDialog.vue'
 import CaptureDialog from './components/CaptureDialog.vue'
 import { waitingCount } from './captures'
+import { openTodos } from './updates'
+import type { Todo } from './types'
 import { leaveOverlay, pop, reduced, slideIn } from './motion'
 import { prefs, toggleMute, toggleNotifications, notifySupported } from './notify'
 import { state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
@@ -31,6 +34,8 @@ const newTaskWorld = ref<string | null>(null)
 const newTaskRun = ref(false)
 /** Opened from a room's own button: its world is the answer, not a guess. */
 const newTaskFixed = ref(false)
+/** The to-do the new session is for. */
+const newTaskTodo = ref<Todo | undefined>()
 type Tab = 'chats' | 'rooms'
 const tab = ref<Tab>('chats')
 // Full height layout (wide windows): the world beside the terminal or chat, split where you drag the divider; Needs you and the details float.
@@ -122,7 +127,18 @@ const chatDrawer = computed(() => ui.chatDrawer && !!selected.value && !selected
 watch(selected, (s) => { if (!s || s.ghost) ui.chatDrawer = false })
 const termShown = computed(() => (phone.value ? chatOpen.value && ui.phoneView === 'term' : ui.pane === 'term'))
 
-function openNewTask(worldId?: string, run = false) {
+const todoCount = computed(() => openTodos(Object.values(state.todos)).length)
+function startTodo(t: Todo) {
+  ui.updatesOpen = false; updatesAt.value = undefined; ui.pane = 'chat'
+  openNewTask(undefined, false, t)
+  const w = t.repo && state.worlds.find((x) => x.repos.includes(t.repo!))
+  if (w && newTaskWorld.value !== null) newTaskWorld.value = w.id
+}
+/** Left without starting: back to the list it was opened from. */
+const updatesAt = ref<'next' | undefined>()
+function closeNewTask(started?: boolean) { newTaskWorld.value = null; if (newTaskTodo.value && !started) { updatesAt.value = 'next'; ui.updatesOpen = true } }
+function openNewTask(worldId?: string, run = false, todo?: Todo) {
+  newTaskTodo.value = todo
   newTaskRun.value = run
   newTaskFixed.value = !!worldId
   const c = defaultWorld(state.worlds, { explicit: worldId, selectedWorldId: selected.value ? worldOf(selected.value)?.id : undefined, filter: state.filter })
@@ -173,8 +189,8 @@ const numbers = computed<Record<string, number>>((prev) => {
 })
 const count = (st: string) => sessionList.value.filter((s) => s.state === st).length
 
-const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.devicesOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
-function closeDialogs() { help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
+const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.devicesOpen || ui.updatesOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
+function closeDialogs() { help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.updatesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
 // Phone: a window is a page there, so it gets a history entry and Back closes it.
 const capture = ref<InstanceType<typeof CaptureDialog> | null>(null)
 let dialogEntry = false
@@ -242,6 +258,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
       <button class="hdr-btn cap-btn" title="Record or upload a voice note or meeting; review the to-dos found in it and file them as issues" @click="ui.captureOpen = true">
         <i class="cap-mic" aria-hidden="true" />Capture<span v-if="captureWaiting" class="count" :aria-label="`${captureWaiting} waiting`">{{ captureWaiting }}</span>
       </button>
+      <button class="hdr-btn" title="What was done, what runs now and what is next" @click="ui.updatesOpen = true">Updates<span v-if="todoCount" class="count quiet">{{ todoCount }} to do</span></button>
       <div class="ctrl">
         <nav class="filters" aria-label="Show world">
           <button :aria-pressed="state.filter === 'all'" @click="state.filter = 'all'">All worlds</button>
@@ -328,6 +345,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     <WorldsPanel v-if="ui.worldsOpen" ref="worldsPanel" @close="ui.worldsOpen = false" />
     <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" @devices="ui.phoneOpen = false; ui.devicesOpen = true" />
     <Transition :css="false" @leave="leaveOverlay"><DevicesPage v-if="ui.devicesOpen" @close="ui.devicesOpen = false" @connect="ui.devicesOpen = false; ui.phoneOpen = true" /></Transition>
+    <Transition :css="false" @leave="leaveOverlay"><UpdatesPage v-if="ui.updatesOpen" :at="updatesAt" @close="ui.updatesOpen = false; updatesAt = undefined" @start="startTodo" /></Transition>
     <MoveSessionDialog v-if="ui.moveSession" :session-id="ui.moveSession" @close="ui.moveSession = null" />
     <PutInWorldDialog v-if="ui.putSession" :session-id="ui.putSession" @close="ui.putSession = null" @open-worlds="ui.worldsOpen = true" />
     <div v-if="ui.drag" class="drag-tag" :style="{ left: `${ui.drag.x}px`, top: `${ui.drag.y}px` }" aria-hidden="true">
@@ -342,7 +360,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     <ChangesDialog v-if="ui.changes" :id="ui.changes" @close="ui.changes = null" />
     <RecentDialog v-if="ui.recentOpen" @close="ui.recentOpen = false" />
     <Transition :css="false" @leave="leaveOverlay"><CaptureDialog v-if="ui.captureOpen" ref="capture" @close="ui.captureOpen = false" /></Transition>
-    <NewTaskDialog v-if="newTaskWorld !== null" :world-id="newTaskWorld" :run="newTaskRun" :fixed-world="newTaskFixed" @close="newTaskWorld = null" />
+    <NewTaskDialog v-if="newTaskWorld !== null" :world-id="newTaskWorld" :run="newTaskRun" :fixed-world="newTaskFixed" :todo="newTaskTodo" @close="closeNewTask" />
     <div :class="['toast', { on: toastOn }]" role="status">{{ state.toast?.text }}</div>
   </div>
 </template>

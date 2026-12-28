@@ -37,7 +37,7 @@ const noTerminal = computed(() => !!s.value && !s.value.tmux && !s.value.direct)
 const holdsInput = computed(() => noTerminal.value || (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
 /** Agents whose commands "/" lists here. */
 const canList = computed(() => ['claude', 'codex'].includes(s.value?.agent ?? 'claude'))
-const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (canList.value ? 'Message, or / for commands' : 'Message')
+const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (canList.value ? 'Message or /command' : 'Message')
   : card.value && !cardLive(card.value) ? 'Answer its request in its terminal first' : 'Answer its request above first')
 
 /** The photo open large. Kept here, not in its message: that one is redrawn when the agent reads it. */
@@ -45,6 +45,12 @@ const photo = ref<{ url: string; name: string } | null>(null)
 const sent = computed(() => (s.value && sentTo[s.value.id]) || [])
 /** What you did on its cards while this chat was open, placed after the message it followed (the transcript does not record it). */
 const acted = ref<{ at: number; text: string }[]>([])
+/** A long command shows its first two lines; a tap opens the rest. */
+const opened = reactive(new Set<{ at: number; text: string }>())
+function toggleActed(a: { at: number; text: string }, e: Event) {
+  const el = e.currentTarget as HTMLElement
+  if (!opened.delete(a) && el.scrollHeight > el.clientHeight + 1) { opened.add(a); void nextTick(() => el.scrollIntoView({ block: 'nearest' })) }
+}
 const actedAt = (n: number) => acted.value.filter((a) => a.at === n)
 function onActed(text: string, id: string) {
   if (id !== s.value?.id) return // answered there, but you have moved on since: it is not this chat's line
@@ -52,7 +58,8 @@ function onActed(text: string, id: string) {
   moveOn(text)
 }
 /** Working through requests: say what you did and where you are now, and open the next one. */
-function moveOn(did: string) {
+function moveOn(what: string) {
+  const line = what.replace(/\s+/g, ' '), did = line.length > 90 ? `${line.slice(0, 89)}…` : line // a notice, not the whole command
   const n = next.value
   const from = s.value
   if (!chatRun.value || !n || !from) return
@@ -126,7 +133,7 @@ function soon() {
   clearTimeout(timer)
   timer = setTimeout(load, Math.max(0, 1500 - (Date.now() - lastLoad)))
 }
-watch(() => s.value?.id, () => { clearTimeout(timer); turns.value = null; err.value = ''; noTranscript.value = false; acted.value = []; target.value = null; follow = true; atEnd = true; void load() }, { immediate: true })
+watch(() => s.value?.id, () => { clearTimeout(timer); turns.value = null; err.value = ''; noTranscript.value = false; acted.value = []; opened.clear(); target.value = null; follow = true; atEnd = true; void load() }, { immediate: true })
 watch(() => s.value?.updatedAt, soon)
 onBeforeUnmount(() => clearTimeout(timer))
 
@@ -172,7 +179,7 @@ async function send(t: string): Promise<boolean> {
         <p v-else-if="noTranscript" class="why">No conversation to show yet. It appears once the session has said something; until then, its terminal has it.</p>
         <p v-else-if="!turns" class="why">Loading the conversation…</p>
         <p v-else-if="!items.length && !sent.length" class="why">Nothing said yet.</p>
-        <p v-for="(a, j) in actedAt(0)" :key="'a' + j" class="chat-acted">{{ a.text }}</p>
+        <p v-for="(a, j) in actedAt(0)" :key="'a' + j" class="chat-acted"><button :aria-expanded="opened.has(a)" title="Show all of it" @click="toggleActed(a, $event)">{{ a.text }}</button></p>
         <template v-for="(it, i) in items" :key="i">
           <details v-if="it.who === 'steps'" class="chat-steps">
             <summary>{{ it.lines.length }} {{ it.lines.length === 1 ? 'step' : 'steps' }}</summary>
@@ -181,7 +188,7 @@ async function send(t: string): Promise<boolean> {
           <ChatMessage v-else-if="it.who === 'you'" :text="it.text" @open="photo = $event" />
           <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html off escapes raw HTML (tests/chat.test.ts) -->
           <div v-else class="bubble claude md" v-html="html[i]" />
-          <p v-for="(a, j) in actedAt(i + 1)" :key="'a' + j" class="chat-acted">{{ a.text }}</p>
+          <p v-for="(a, j) in actedAt(i + 1)" :key="'a' + j" class="chat-acted"><button :aria-expanded="opened.has(a)" title="Show all of it" @click="toggleActed(a, $event)">{{ a.text }}</button></p>
         </template>
         <ChatMessage v-for="(w, i) in sent" :key="`${w.at}-${w.ahead}-${w.text}`" class="sending" :text="w.text" :note="i < sent.length - 1 ? undefined : s.state === 'working' ? `Sent. ${agentName(s)} is busy and reads it when it can.` : `Sent. Waiting for ${agentName(s)}…`" @open="photo = $event" />
       </div>

@@ -5,9 +5,12 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-28
+- **Updates: what was done, what runs now and what is next, on one page.** Pick today, yesterday, this week (from Sunday), last week or your own dates. **Done** lists your merged pull requests on GitHub and GitLab by project, with the before and after pictures from their descriptions, and names a site that could not be asked instead of leaving its work out silently. **Now** shows what is stuck waiting for you and what is being worked on. Sessions that worked without a merged pull request are listed too, kept for a year.
+- **A to-do list.** Keep things to do or check, with or without a project, and start a session from one. It ticks itself when that session's pull request is merged; you can always untick it.
 - **A new phone layout: everything the wide screen does, within thumb reach.** A bar at the bottom (Chats, Rooms, +, Capture, More) replaces the tabs and the "⋯" menu. An open session has its chat, terminal, changes and details one tap apart, and "⋮" for catch up, rename, move, restart and end. **Needs you** in Chats answers requests without opening each chat, and chats can be searched. Tapping a session in Rooms opens it.
 - **On a phone, a session that ends while you have it open takes you back to the list.** The page used to put another session in its place, where your next message could have gone.
 - **Ending a session no longer opens another one by itself a few seconds later.** On a wide screen the same fault could move the keyboard into another terminal. Ending a lead now also says how many of its workers keep running.
+- A long command you allowed shows its first two lines in the chat, and a tap opens the rest. It used to fill the screen and spill out of its bubble. The message box's hint fits on one line on a phone.
 - The "/" button beside the message box is gone: typing "/" opens the list, and the box says so.
 - **Attach photos and videos in a chat, from a phone too.** The paperclip beside the message box takes several at once, up to 500 MB each (a pasted or dropped file in the terminal too; it was 10 MB), with a preview and upload progress. The agent gets each file's path; your message in the chat shows the photo or video itself.
 - **"/" in a chat lists the commands you can pick**: the project's, the built-in ones, yours and your plugins' for Claude Code; built-in ones and skills (`$name`) for Codex. A command that answers in the terminal opens it. Unsent messages now stay with the chat you wrote them in.
