@@ -4,7 +4,7 @@ import type { Session, Todo } from '../types'
 import { addTodo, deleteTodo, editTodo, state } from '../store'
 import { baseName, stateLabel } from '../logic'
 import { repoOptions } from '../captures'
-import { openTodos } from '../updates'
+import { openTodos, todoSession } from '../updates'
 import { enterRow, leaveRow, pop } from '../motion'
 
 /** Things to do or check: add, tick, edit, or start a session on one. */
@@ -65,9 +65,7 @@ async function remove() {
   const { id } = editing.value!
   if (await save(id, () => deleteTodo(id))) editing.value = null
 }
-/** Until its first message arrives a session is known by its terminal only. */
-const sessionOf = (t: Todo): Session | null => (!t.start ? null : t.start.sessionId ? state.sessions[t.start.sessionId]
-  : Object.values(state.sessions).find((s) => (s.tmux?.session ?? s.direct) === t.start!.terminal)) ?? null
+const sessionOf = (t: Todo): Session | null => todoSession(t, state.sessions)
 </script>
 
 <template>

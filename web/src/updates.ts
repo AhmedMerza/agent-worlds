@@ -49,6 +49,10 @@ export const doneTodos = (todos: Todo[], p: Period, changes: Change[]): Todo[] =
 /** Newest first: what you just added is at the top. */
 export const openTodos = (todos: Todo[]): Todo[] => todos.filter((t) => t.doneAt === null).sort((a, b) => b.createdAt - a.createdAt)
 
+/** The session started from a to-do, while it is open. Until its first message arrives it is known by its terminal only. */
+export const todoSession = (t: Todo, sessions: Record<string, Session>): Session | null => (!t.start ? null : t.start.sessionId ? sessions[t.start.sessionId]
+  : Object.values(sessions).find((s) => (s.tmux?.session ?? s.direct) === t.start!.terminal)) ?? null
+
 /** Sessions that worked in the period without a merge. listed: the ones Now shows, left out while the period runs. */
 export const otherWork = (work: Work[], listed: Set<string>, p: Period, now: number): Work[] =>
   work.filter((w) => !(now >= p.from && now < p.to && listed.has(w.id)))

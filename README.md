@@ -268,6 +268,9 @@ starts on Sunday), last week, or dates you pick, at most a year.
 - **To-do**: things to do or check. **Start session** opens a new session filled in with it. When that session's branch
   is merged, the to-do ticks itself within about five minutes.
   Started without a worktree, the branch the folder was already on does not count: tick that one yourself.
+- **By voice**: record or choose a recording in **Capture**. What you ask for goes on the to-do list, with its project
+  when you named one. Ask to start on it now, or for an issue, and that button is ready to press; nothing starts or is
+  filed by itself. The recording is transcribed on this computer; its text goes to Claude to find the items.
 
 Merges come from `gh` and `glab`, for the sites your worlds' repos are on, so both need to be signed in (`gh auth
 login`, `glab auth login`). Only work merged under your own account shows. The to-dos are in `todos.json` and the

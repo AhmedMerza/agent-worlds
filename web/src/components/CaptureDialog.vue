@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watchEffect } from 'vue'
+import type { Session, Todo } from '../types'
 import { captureTranscript, deleteCapture, retryCapture, state, uploadCapture } from '../store'
 import { ageText } from '../logic'
-import { clock, inbox, recordingName, repoOptions, stageText, OPEN } from '../captures'
+import { clock, inbox, latest, recordingName, repoOptions, stageText, OPEN } from '../captures'
 import CaptureItemRow from './CaptureItemRow.vue'
 import { enterRow, leaveRow, openOverlay } from '../motion'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; start: [todo: Todo]; session: [s: Session]; list: [] }>()
 const repos = computed(() => repoOptions(state.worlds))
 /** In-page recording needs a secure context: this computer (localhost) or https. A phone over http records with its own app. */
 const canRecord = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
 const fromRepo = computed(() => (state.selectedId ? state.sessions[state.selectedId]?.repo : null) ?? null)
 
-const busyCapture = Object.values(state.captures).filter((c) => c.status === 'transcribing' || c.status === 'extracting').sort((a, b) => b.createdAt - a.createdAt)[0]
-/** The capture shown on top: the one just sent, or one still being processed when the dialog opens. */
-const currentId = ref<string | null>(busyCapture?.id ?? null)
+/** The capture shown on top: the one just sent, or the latest when the dialog opens. */
+const currentId = ref<string | null>(latest(state.captures))
 const current = computed(() => (currentId.value ? state.captures[currentId.value] : undefined))
 /** Inbox items seen while the dialog is open stay listed until it closes, so filing one shows its result instead of making it vanish. */
 const seen = reactive(new Set<string>())
@@ -29,7 +29,7 @@ const restGroups = computed(() => {
   return g
 })
 const failed = computed(() => Object.values(state.captures).filter((c) => c.status === 'failed' && c.id !== currentId.value).sort((a, b) => b.createdAt - a.createdAt))
-const waiting = computed(() => rest.value.filter((r) => r.item.status !== 'filed' && r.item.status !== 'dropped').length + failed.value.length)
+const waiting = computed(() => rest.value.filter((r) => OPEN.includes(r.item.status)).length + failed.value.length)
 const openCount = computed(() => current.value?.items.filter((i) => OPEN.includes(i.status)).length ?? 0)
 
 const phase = ref<'idle' | 'starting' | 'recording' | 'uploading'>('idle')
@@ -136,7 +136,7 @@ onBeforeUnmount(() => { gone = true; window.removeEventListener('keydown', onKey
       <header class="ch-head" data-enter>
         <div>
           <h2 id="cap-h">Capture</h2>
-          <p class="why">Record what needs doing, or a whole meeting, or choose a recording you made. It is transcribed on this computer, and nothing is filed until you press Create issue.</p>
+          <p class="why">Say what needs doing, or record a meeting: it goes on your to-do list. Issues and sessions wait for your press. Transcribed on this computer.</p>
         </div>
         <button class="hq-x" aria-label="Close" @click="close">×</button>
       </header>
@@ -167,15 +167,17 @@ onBeforeUnmount(() => { gone = true; window.removeEventListener('keydown', onKey
           <button v-if="current.hasTranscript" class="linkbtn" :aria-expanded="transcriptOpen" @click="toggleTranscript">{{ transcriptOpen ? 'Hide transcript' : 'Transcript' }}</button>
         </div>
         <p v-if="transcriptOpen" class="cap-transcript" dir="auto">{{ transcript ?? 'Loading…' }}</p>
+        <p v-if="current.status === 'transcribing' || current.status === 'extracting'" class="why">You can close this. What you asked for goes on your list by itself, and a message says when it is done.</p>
         <div v-if="current.status === 'ready' && !current.items.length" class="actions"><button class="btn" @click="discard(current.id)">Discard</button></div>
         <div v-if="current.status === 'failed'" class="actions">
           <button class="btn primary" @click="retry(current.id)">Try again</button>
           <button class="btn danger" @click="discard(current.id)">Discard</button>
         </div>
         <TransitionGroup v-if="current.status === 'ready' && current.items.length" tag="ul" class="cap-list" move-class="cap-move" @enter="enterRow" @leave="leaveRow">
-          <CaptureItemRow v-for="(i, n) in current.items" :key="i.id" :data-index="n" :capture-id="current.id" :item="i" :repos="repos" :open="current.items.length === 1" />
+          <CaptureItemRow v-for="(i, n) in current.items" :key="i.id" :data-index="n" :capture-id="current.id" :item="i" :repos="repos" @start="(t) => emit('start', t)" @session="(x) => emit('session', x)" :open="current.items.length === 1" />
         </TransitionGroup>
-        <p v-if="current.status === 'ready' && openCount" class="why">Anything you don't file or drop stays in the inbox for later.</p>
+        <p v-if="current.status === 'ready' && openCount" class="why">What you don't file, add or remove stays in the inbox for later.</p>
+        <button v-if="current.items.some((i) => i.status === 'listed')" class="btn cap-tolist" @click="emit('list')">Open my to-do list</button>
       </section>
 
       <section v-if="restGroups.length || failed.length" class="cap-inbox" data-enter>
@@ -187,7 +189,7 @@ onBeforeUnmount(() => { gone = true; window.removeEventListener('keydown', onKey
         <div v-for="g in restGroups" :key="g.id" class="cap-group">
           <p class="cap-when">From {{ ageText(g.createdAt, state.now) }}</p>
           <TransitionGroup tag="ul" class="cap-list" move-class="cap-move" @enter="enterRow" @leave="leaveRow">
-            <CaptureItemRow v-for="(r, n) in g.rows" :key="r.item.id" :data-index="n" :capture-id="g.id" :item="r.item" :repos="repos" />
+            <CaptureItemRow v-for="(r, n) in g.rows" :key="r.item.id" :data-index="n" :capture-id="g.id" :item="r.item" :repos="repos" @start="(t) => emit('start', t)" @session="(x) => emit('session', x)" />
           </TransitionGroup>
         </div>
       </section>

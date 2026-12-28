@@ -1,6 +1,6 @@
 """Transcribe one recording for an Agent Worlds voice capture.
 
-    transcribe.py <audio> <out.json>
+    transcribe.py <audio> <out.json> [<words it is likely to hear>]
 
 Writes {"text", "language", "duration", "device"}. Uses faster-whisper large-v3-turbo: on the GPU (int8_float16,
 about 1.5 GB) when it has room, otherwise on the CPU (int8, 16 threads). A GPU that runs out of memory mid-way
@@ -43,28 +43,29 @@ def gpu_free_mib():
         return 0
 
 
-def run(audio, device):
+def run(audio, device, hints):
     from faster_whisper import WhisperModel
     if device == "cuda":
         model = WhisperModel(MODEL, device="cuda", compute_type="int8_float16")
     else:
         model = WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=CPU_THREADS)
-    segments, info = model.transcribe(audio, vad_filter=True, beam_size=5)
+    segments, info = model.transcribe(audio, vad_filter=True, beam_size=5, hotwords=hints)
     text = " ".join(s.text.strip() for s in segments)  # segments is lazy: the work happens here
     return {"text": text, "language": info.language, "duration": info.duration, "device": device}
 
 
 def main():
     audio, out = sys.argv[1], sys.argv[2]
+    hints = sys.argv[3] if len(sys.argv) > 3 else None
     ensure_cuda_libs()
     device = "cuda" if cuda_lib_dirs() and gpu_free_mib() >= GPU_FREE_MIB else "cpu"
     try:
-        result = run(audio, device)
+        result = run(audio, device, hints)
     except Exception as e:  # CUDA out of memory, or the driver went away
         if device != "cuda":
             raise
         print(f"GPU failed ({e}); using the CPU", file=sys.stderr)
-        result = run(audio, "cpu")
+        result = run(audio, "cpu", hints)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)
 

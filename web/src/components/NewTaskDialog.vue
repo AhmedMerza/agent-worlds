@@ -186,7 +186,7 @@ async function submit() {
       </div>
       <p v-if="todo && !(todo.repo && state.worlds.some((w) => w.repos.includes(todo!.repo!)))" class="why">{{ todo.repo ? "This to-do's project is in no world now." : 'This to-do has no project.' }} Check the folder before you start.</p>
       <label>{{ asRun ? 'Task' : 'Task (optional)' }}
-        <textarea v-model="task" :placeholder="asRun ? 'What the run should get done' : chosen?.task === false ? 'Names the session and its branch' : 'Leave empty to start a blank session'" />
+        <textarea dir="auto" v-model="task" :placeholder="asRun ? 'What the run should get done' : chosen?.task === false ? 'Names the session and its branch' : 'Leave empty to start a blank session'" />
       </label>
       <label v-if="!todo" class="row"><input v-model="asRun" type="checkbox"> Run it through steps, each on its own agent</label>
       <fieldset v-if="asRun" class="run-steps">

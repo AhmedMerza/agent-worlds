@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canFile, clock, inbox, recordingName, repoOptions, stageText, waitingCount } from '../src/captures'
+import { canFile, clock, heardText, inbox, latest, recordingName, repoOptions, stageText, waitingCount } from '../src/captures'
 import { applyMessage, newState } from '../src/store'
 import type { Capture, CaptureItem } from '../src/types'
 
@@ -46,10 +46,27 @@ describe('captures', () => {
   })
 
   it('stageText and clock', () => {
-    expect(stageText(cap('a', 1, 'ready'))).toMatch(/Nothing to file/)
-    expect(stageText(all.old)).toBe('1 of 2 to review')
+    expect(stageText(cap('a', 1, 'ready'))).toMatch(/Nothing to do/)
+    expect(stageText(cap('a', 1, 'ready', [item('x', 'listed'), item('y', 'listed'), item('z', 'pending')]))).toBe('2 on your to-do list, 1 to review')
+    expect(waitingCount({ a: cap('a', 1, 'ready', [item('x', 'listed')]) })).toBe(0)
+    expect(stageText(all.old)).toBe('1 to review')
     expect(stageText({ ...all.bad, error: 'no python' })).toBe('Failed: no python')
     expect(clock(65_400)).toBe('1:05')
+  })
+
+  it('latest: one being worked on, else the last of today; an old, empty or failed one is not brought back', () => {
+    expect(latest(all, 10)).toBe('busy')
+    expect(latest({ old: all.old, new: all.new, bad: all.bad }, 10)).toBe('new')
+    expect(latest({ old: all.old, none: cap('none', 5, 'ready') }, 10)).toBe('old')
+    expect(latest({ old: all.old }, 2 * 24 * 3600_000)).toBeNull()
+  })
+
+  it('heardText: said once, when a recording finishes', () => {
+    const done = cap('busy', 3, 'ready', [item('x', 'listed')])
+    expect(heardText(all.busy, done)).toBe('Your recording: 1 on your to-do list. Open Capture to see it.')
+    expect(heardText(done, done)).toBeNull()
+    expect(heardText(undefined, done)).toBeNull()
+    expect(heardText(all.busy, cap('busy', 3, 'extracting'))).toBeNull()
   })
 
   it('store: snapshot, capture and capture-removed messages', () => {

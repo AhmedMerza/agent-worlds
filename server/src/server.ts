@@ -439,7 +439,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     transcribe: opts.transcribe ?? transcribeWith(cfg.sttPython ?? join(home, 'stt-venv', 'bin', 'python')),
     extract: opts.extract ?? extractWith(cfg.claudeBin),
     fileIssue: opts.fileIssue ?? ghGlabFileIssue,
-    repos: allRepos,
+    repos: allRepos, todos,
     onChange: (capture) => broadcast({ type: 'capture', capture }),
     onRemove: (id) => broadcast({ type: 'capture-removed', id }),
   });

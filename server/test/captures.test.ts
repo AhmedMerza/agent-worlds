@@ -7,13 +7,16 @@ import { join } from 'node:path';
 import WebSocket from 'ws';
 import { startServer } from '../src/server.ts';
 import { parseConfig } from '../src/config.ts';
-import { Captures, audioExt, chunks, extractWith, saveStream, type Capture, type CaptureView } from '../src/captures.ts';
+import { Captures, audioExt, chunks, extractWith, hintsFor, saveStream, type Capture, type CaptureView } from '../src/captures.ts';
 import { cliFor, issueUrl, fileIssue } from '../src/issues.ts';
+import { Todos } from '../src/updates.ts';
 import { tmp } from './fixtures.ts';
 
 const TOKEN = 'c'.repeat(64);
 const H = { 'x-aw-token': TOKEN };
 const J = { ...H, 'content-type': 'application/json' };
+
+const todoList = () => new Todos(join(tmp(), 'todos.json'), { repos: () => ['/r', '/r2'], onChange: () => {}, onRemove: () => {} });
 
 async function boot(opts: Record<string, unknown> = {}) {
   const repo = tmp(), other = tmp(), home = tmp();
@@ -22,7 +25,7 @@ async function boot(opts: Record<string, unknown> = {}) {
     home, procRoot: join(tmp(), 'none'),
     deps: { repoInfo: async (cwd: string) => ({ repo: cwd, branch: 'main', worktree: false, top: cwd }), branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-x' },
     transcribe: async () => ({ text: 'Fix the login button. Also add dark mode to settings.', language: 'en', device: 'cuda' }),
-    extract: async (_t: string, repos: string[]) => [{ title: 'Fix the login button', body: 'It does nothing on staging.', repo: repos[0] }, { title: 'Add dark mode', body: '', repo: '/not/a/repo' }],
+    extract: async (_t: string, repos: string[]) => [{ title: 'Fix the login button', body: 'It does nothing on staging.', repo: repos[0], action: 'issue' }, { title: 'Add dark mode', body: '', repo: '/not/a/repo', action: 'issue' }],
     ...opts,
   });
   await app.listen();
@@ -128,7 +131,7 @@ test('restart: an unfinished capture runs again, a crash loop stops, a cut-off f
   let runs = 0;
   const caps = new Captures(file, join(home, 'captures'), {
     transcribe: async () => { runs++; return { text: 'hello' }; }, extract: async () => [], fileIssue: async () => '',
-    repos: () => ['/r'], onChange: () => {},
+    repos: () => ['/r'], onChange: () => {}, todos: todoList(),
   });
   await caps.idle();
   assert.equal(runs, 1, 'only the capture under the attempt cap runs');
@@ -183,7 +186,7 @@ test('extract: long transcripts go in pieces, projects by number, an out-of-rang
   assert.equal(calls.length, chunks(text).length);
   assert.match(calls[0], /0: a\/one\n1: b\/two/);
   assert.match(calls[0], /working in project 1/);
-  assert.deepEqual(items[0], { title: 'T', body: 'B', repo: '/b/two' });
+  assert.deepEqual(items[0], { title: 'T', body: 'B', repo: '/b/two', action: 'list' }, 'no action, or one we do not know, only goes on the list');
   assert.equal(items[1].repo, null);
 });
 
@@ -210,8 +213,9 @@ test('fileIssue files in upstream when the repo has one, not in the fork origin 
   } finally { process.env.PATH = path; }
 });
 
-const deps = (over: Partial<ConstructorParameters<typeof Captures>[2]> = {}) => ({
-  transcribe: async () => ({ text: 'do x' }), extract: async () => [{ title: 'x', body: '', repo: '/r' }],
+const deps = (over: Partial<ConstructorParameters<typeof Captures>[2]> = {}): ConstructorParameters<typeof Captures>[2] => ({
+  todos: todoList(),
+  transcribe: async () => ({ text: 'do x' }), extract: async () => [{ title: 'x', body: '', repo: '/r', action: 'issue' as const }],
   fileIssue: async () => 'https://g/p/-/issues/1', repos: () => ['/r'], onChange: () => {}, ...over,
 });
 
@@ -269,3 +273,71 @@ test('a CLI stopped mid-filing marks the item check, never pending, so it is not
   assert.equal(calls, 1);
 });
 
+
+/** A finished capture of one item per action, with the list it went to. */
+async function heard(actions: ('list' | 'start' | 'issue')[], over: Parameters<typeof deps>[0] = {}) {
+  const home = tmp(), audio = join(home, 'a.wav'), todos = todoList(), file = join(home, 'captures.json');
+  writeFileSync(audio, 'x');
+  const caps = new Captures(file, join(home, 'captures'), deps({ todos, extract: async () => actions.map((action) => ({ title: action, body: 'why', repo: '/r', action })), ...over }));
+  const { id } = caps.add(audio);
+  await caps.idle();
+  const items = () => caps.all.get(id)!.items;
+  return { caps, id, todos, file, items };
+}
+
+test('what was said goes on the to-do list; only an issue waits for you, and nothing starts by itself', async () => {
+  const filed: string[] = [];
+  const { todos, items, file } = await heard(['list', 'start', 'issue'], { fileIssue: async (_r, t) => { filed.push(t); return ''; } });
+  assert.deepEqual(items().map((i) => [i.action, i.status]), [['list', 'listed'], ['start', 'listed'], ['issue', 'pending']]);
+  assert.deepEqual(todos.list().map((t) => [t.title, t.note, t.repo, t.start]), [['list', 'why', '/r', undefined], ['start', 'why', '/r', undefined]]);
+  assert.deepEqual(filed, []);
+  // A restart keeps the link and adds nothing twice
+  const again = new Captures(file, file + '-dir', deps({ todos }));
+  assert.equal([...again.all.values()][0].items[1].status, 'listed');
+  assert.equal(todos.list().length, 2);
+});
+
+test('taking an item off the list removes the to-do and keeps the text you changed there; Undo puts it back', async () => {
+  const { caps, id, todos, items } = await heard(['list']);
+  todos.edit(items()[0].todoId!, { title: 'better words', repo: '/r2' });
+  assert.equal(caps.edit(id, items()[0].id, { title: 'x' }), 'it is on the to-do list: edit it there');
+  assert.equal(typeof caps.edit(id, items()[0].id, { status: 'dropped' }), 'object');
+  assert.deepEqual([todos.list().length, items()[0].title, items()[0].repo, items()[0].status], [0, 'better words', '/r2', 'dropped']);
+  caps.edit(id, items()[0].id, { status: 'listed' });
+  assert.deepEqual(todos.list().map((t) => t.title), ['better words']);
+  todos.begin(items()[0].todoId!, 'aw-1', '/r');
+  assert.match(caps.edit(id, items()[0].id, { status: 'dropped' }) as string, /session was started/);
+  assert.equal(todos.list().length, 1, 'work in progress is not dropped from here');
+});
+
+test('an issue made from a to-do has its current text and takes it off the list; a failure leaves it there', async () => {
+  const filed: string[] = [];
+  let fail: object | null = {};
+  const { caps, id, todos, items } = await heard(['list', 'list'], { fileIssue: async (_r, t) => { if (fail) throw Object.assign(new Error('401'), fail); filed.push(t); return 'https://g/p/-/issues/1'; } });
+  const [a, b] = items();
+  todos.edit(a.todoId!, { title: 'edited' });
+  assert.equal((await caps.fileItem(id, a.id)).status, 502);
+  assert.deepEqual([a.status, a.error, todos.list().length], ['listed', '401', 2]);
+  fail = null;
+  assert.equal((await caps.fileItem(id, a.id)).status, 200);
+  assert.deepEqual([filed, a.status, todos.list().length], [['edited'], 'filed', 1]);
+  // It may have been filed: once you say it was not, it is on the list as before, not there twice
+  fail = { maybeFiled: true };
+  await caps.fileItem(id, b.id);
+  assert.equal(b.status, 'check');
+  caps.edit(id, b.id, { status: 'pending' });
+  assert.deepEqual([b.status, todos.list().length], ['listed', 1]);
+  todos.edit(b.todoId!, { done: true });
+  assert.equal((await caps.fileItem(id, b.id)).status, 409, 'a done one is not filed');
+});
+
+test('a list that is full leaves the item waiting with the reason, never lost', async () => {
+  const { items } = await heard(['list'], { todos: { add: () => 'the list is full (1000)', get: () => undefined, remove: () => false } });
+  assert.deepEqual([items()[0].status, items()[0].error], ['pending', 'the list is full (1000)']);
+});
+
+test('hints: each project name once, the command words always, and never too long to be read', () => {
+  assert.equal(hintsFor(['/a/one', '/b/one', '/b/two/']), 'one, two, سوي إيشو, ابدأ, issue, session');
+  const many = hintsFor(Array.from({ length: 200 }, (_, i) => `/r/some-project-${i}`));
+  assert.ok(many.length < 500 && many.endsWith('session'));
+});

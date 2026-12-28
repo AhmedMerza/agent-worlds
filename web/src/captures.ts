@@ -13,10 +13,17 @@ const RECENT_MS = 24 * 3600_000
 export function inbox(captures: Record<string, Capture>, except?: string, keep?: Set<string>, now = Date.now()): InboxRow[] {
   // Filed items of a recording from the last day stay listed with their link: what you filed this morning is still here to show.
   const recent = (c: Capture, i: CaptureItem) => i.status === 'filed' && now - c.createdAt < RECENT_MS
+  // `listed` ones are on the to-do list: that is their place now.
   return Object.values(captures)
     .filter((c) => c.status === 'ready' && c.id !== except)
     .sort((a, b) => b.createdAt - a.createdAt)
     .flatMap((capture) => capture.items.filter((i) => OPEN.includes(i.status) || keep?.has(i.id) || recent(capture, i)).map((item) => ({ capture, item })))
+}
+
+/** The recording to show when Capture opens: one still being worked on, else the last one of today, so what you just said is there. */
+export function latest(captures: Record<string, Capture>, now = Date.now()): string | null {
+  const all = Object.values(captures).sort((a, b) => b.createdAt - a.createdAt)
+  return (all.find((c) => c.status === 'transcribing' || c.status === 'extracting') ?? all.find((c) => c.status === 'ready' && c.items.length && now - c.createdAt < RECENT_MS))?.id ?? null
 }
 
 /** The badge on the Capture button: items waiting on you, plus recordings that failed. */
@@ -29,7 +36,7 @@ export function waitingCount(captures: Record<string, Capture>): number {
   return n
 }
 
-export const canFile = (item: CaptureItem, repos: string[]): boolean => item.status === 'pending' && !!item.repo && repos.includes(item.repo)
+export const canFile = (item: Pick<CaptureItem, 'status' | 'repo'>, repos: string[]): boolean => item.status === 'pending' && !!item.repo && repos.includes(item.repo)
 
 export type RepoOption = { path: string; label: string }
 /** One option per repo, labelled by folder and, when two worlds share a folder name, its world too. */
@@ -56,9 +63,14 @@ export function stageText(c: Capture): string {
   if (c.status === 'extracting') return 'Finding the to-dos…'
   if (c.status === 'failed') return c.error ? `Failed: ${c.error}` : 'Failed'
   const open = c.items.filter((i) => OPEN.includes(i.status)).length
-  if (!c.items.length) return 'Nothing to file was found in this recording.'
-  return open ? `${open} of ${c.items.length} to review` : 'All reviewed'
+  if (!c.items.length) return 'Nothing to do was found in this recording.'
+  const listed = c.items.filter((i) => i.status === 'listed').length
+  return [listed && `${listed} on your to-do list`, open && `${open} to review`].filter(Boolean).join(', ') || 'All reviewed'
 }
+
+/** Said when a recording is finished and Capture is closed, else null. */
+export const heardText = (was: Capture | undefined, c: Capture): string | null =>
+  (was?.status === 'transcribing' || was?.status === 'extracting') && (c.status === 'ready' || c.status === 'failed') ? `Your recording: ${stageText(c)}. Open Capture to see it.` : null
 
 /** m:ss for the recording timer. */
 export const clock = (ms: number): string => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
