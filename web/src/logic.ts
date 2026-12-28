@@ -751,3 +751,12 @@ export function spawnMoved(rules: Record<string, string[]>, id: string, dir: -1 
   if (!seen.includes(id) || !other) return rules
   return Object.fromEntries(keys.map((k) => (k === id ? other : k === other ? id : k)).map((k) => [k, rules[k]]))
 }
+
+/** A message you sent that its conversation does not show yet. `seen`: how many times it already said the same words. */
+export type Waiting = { text: string; seen: number; at: number }
+const timesSaid = (turns: Turn[], text: string) => turns.filter((t) => t.who === 'you' && t.text.trim() === text).length
+export const waitingFor = (text: string, turns: Turn[], waiting: Waiting[], now: number): Waiting =>
+  ({ text, seen: timesSaid(turns, text) + waiting.filter((w) => w.text === text).length, at: now })
+/** Drops what the conversation now shows, and what an idle agent never recorded (some terminal commands leave no trace). */
+export const stillWaiting = (waiting: Waiting[], turns: Turn[], working: boolean, now: number): Waiting[] =>
+  waiting.filter((w) => timesSaid(turns, w.text) <= w.seen && (working || now - w.at < 120_000))

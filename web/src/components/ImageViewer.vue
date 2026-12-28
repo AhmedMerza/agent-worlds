@@ -38,11 +38,19 @@ function move(e: PointerEvent) {
   box.value!.scrollTop = drag.top - dy
 }
 function up() { setTimeout(() => { drag = null }) }
-const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); emit('close') } }
+// Back closes the picture, not the page or chat under it: it gets a history entry of its own.
+const onPop = () => emit('close')
+let closing = false
+const close = () => { if (!closing) { closing = true; history.back() } } // a double tap must not go back twice
+const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
 const closeBtn = ref<HTMLButtonElement | null>(null)
 const back = document.activeElement as HTMLElement | null
-onMounted(() => { window.addEventListener('keydown', key, true); closeBtn.value?.focus() })
-onUnmounted(() => { window.removeEventListener('keydown', key, true); back?.focus?.() })
+onMounted(() => { history.pushState({ ...history.state, awViewer: true }, ''); window.addEventListener('popstate', onPop); window.addEventListener('keydown', key, true); closeBtn.value?.focus() })
+onUnmounted(() => {
+  window.removeEventListener('popstate', onPop)
+  if (history.state?.awViewer) history.back() // closed from outside: its entry goes too
+  window.removeEventListener('keydown', key, true); back?.focus?.()
+})
 </script>
 
 <template>
@@ -51,7 +59,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); back?.focu
       <span class="viewer-hint">{{ zoomed ? `Drag to move around · ${tapWord} to fit` : `${tapWord[0].toUpperCase() + tapWord.slice(1)} where you want to zoom in` }}</span>
       <a class="btn" :href="src" target="_blank" rel="noopener">Open original</a>
       <a class="btn" :href="src" :download="name ?? 'screenshot.png'">Download</a>
-      <button ref="closeBtn" class="btn" @click="emit('close')">Close</button>
+      <button ref="closeBtn" class="btn" @click="close">Close</button>
     </div>
     <div ref="box" :class="['viewer-box', { zoomed }]" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up">
       <img ref="img" :src="src" :alt="alt" draggable="false" @click="toggle">

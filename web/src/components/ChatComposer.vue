@@ -103,7 +103,8 @@ const openMenu = (el: Element, done: () => void) => { if (reduced()) return done
 const closeMenu = (el: Element, done: () => void) => { if (reduced()) return done(); gsap.to(el, { y: 4, opacity: 0, duration: 0.1, ease: EASE.exit, onComplete: done }) }
 
 // ---- sending
-const canSend = computed(() => !!(draft.text.trim() || draft.files.length) && !sending.value && !uploading.value && !failed.value && !props.disabled)
+// a lone "/" is an open menu, not a message
+const canSend = computed(() => draft.text.trim() !== '/' && !!(draft.text.trim() || draft.files.length) && !sending.value && !uploading.value && !failed.value && !props.disabled)
 async function submit() {
   if (!canSend.value) return
   const text = draft.text.trim(), files = [...draft.files]
@@ -140,12 +141,15 @@ function onKey(e: KeyboardEvent) {
         <p v-else-if="!all.length">{{ agentName(s) }} lists its commands in its terminal. <button type="button" class="linkbtn" @click="focusTerminal()">Open its terminal</button></p>
         <p v-else-if="!found.length" role="status">No command matches “/{{ query }}”.</p>
         <!-- mousedown.prevent: a tap must not take the focus, or the phone's keyboard closes and the list moves away -->
-        <ul v-else id="chat-cmds" ref="listEl" role="listbox" aria-label="Commands" @mousedown.prevent>
+        <template v-else>
+        <p v-if="!query && found.length > 7" class="tip">{{ found.length }} commands. Keep typing to narrow them.</p>
+        <ul id="chat-cmds" ref="listEl" role="listbox" aria-label="Commands" @mousedown.prevent>
           <li v-for="(c, i) in found" :id="`chat-cmd-${i}`" :key="c.name" role="option" :aria-selected="i === active" :class="{ on: i === active }" @click="pick(c)">
             <b dir="ltr">{{ c.name }}</b><span class="from">{{ c.terminal ? 'Opens terminal' : FROM[c.from] }}</span>
             <span v-if="c.description" class="what" dir="auto">{{ c.description }}</span>
           </li>
         </ul>
+        </template>
       </div>
     </Transition>
     <TransitionGroup v-if="draft.files.length" tag="ul" class="chat-files" aria-label="Attached files" :css="false" appear @enter="enterRow" @leave="leaveRow">

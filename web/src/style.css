@@ -434,7 +434,8 @@ pre.diff{max-height:320px;overflow:auto}
 .chat-body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:14px;display:flex;flex-direction:column;gap:10px;font-size:14.5px;line-height:1.5}
 .bubble{max-width:min(720px,88%);padding:8px 12px;border-radius:10px;overflow-wrap:anywhere}
 .bubble.you{align-self:flex-end;background:var(--panel-2);border:1px solid var(--line);border-bottom-right-radius:3px;white-space:pre-wrap}
-.bubble.you.sending{opacity:.6}
+.bubble.you.sending{border-style:dashed}
+.bubble.you .note{display:block;margin-top:4px;font-size:12.5px;color:var(--muted)}
 .bubble.claude{align-self:flex-start;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--tint);border-bottom-left-radius:3px}
 .md > :first-child{margin-top:0}.md > :last-child{margin-bottom:0}
 .md p,.md ul,.md ol{margin:0 0 8px}
@@ -485,7 +486,10 @@ pre.diff{max-height:320px;overflow:auto}
 .chat-cmds li:active{background:var(--line)}
 .chat-cmds li b{font-family:var(--f-mono);font-weight:400;font-size:14px;overflow-wrap:anywhere}
 .chat-cmds li .from{font-size:12px;color:var(--muted);white-space:nowrap}
-.chat-cmds li .what{grid-column:1/-1;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-cmds li .what{grid-column:1/-1;font-size:13px;line-height:1.4;color:var(--muted);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.chat-cmds .tip{padding:8px 14px;font-size:12.5px;border-bottom:1px solid var(--line)}
+/* The highlight says what Enter picks: on a touch screen it only looks like a choice already made. */
+@media (hover:none){.chat-cmds li.on:not(:active){background:none}}
 .chat-cmds p{margin:0;padding:12px 14px;font-size:14px;color:var(--muted)}
 .bubble.you .shot{all:unset;display:block;position:relative;cursor:zoom-in;border-radius:6px;overflow:hidden}
 .bubble.you .shot:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -877,6 +881,7 @@ pre.diff{max-height:320px;overflow:auto}
 .viewer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .viewer-bar .btn{min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
 .viewer-hint{flex:1;min-width:12em;color:var(--muted);font-size:13px}
+@media (max-width:600px){.viewer-hint{flex-basis:100%}}
 .viewer-box{flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;padding:12px}
 .viewer-box img{max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;user-select:none}
 .viewer-box.zoomed{overflow:auto;display:block;padding:0;cursor:grab}

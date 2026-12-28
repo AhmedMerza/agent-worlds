@@ -134,6 +134,8 @@ let unmanaged = process.env.MOCK_EMPTY ? [] : [
   ...Array.from({ length: Number(process.env.MOCK_GHOSTS ?? 9) }, (_, i) => ({ pid: 6000 + i, cwd: `/work/other-${i}`, repo: null, worldId: null, sessionId: null, inTmux: i % 2 === 0, since: now() - (i + 1) * MIN })),
   { pid: 5230, cwd: '/work/repo-m', repo: null, worldId: null, sessionId: null, inTmux: true, since: now() - 3 * MIN },
 ]
+/** What was sent to each session, and its replies. */
+const said = new Map()
 const history = [
   { sessionId: 'sess-k', cwd: '/work/repo-k', repo: '/work/repo-k', worldId: 'web', lastPrompt: 'Refactor the checkout form validation', lastActivity: now() - 12 * MIN, running: true, managed: false },
   { sessionId: 'sess-codex', agent: 'codex', cwd: '/work/repo-j', repo: '/work/repo-j', worldId: 'tools', lastPrompt: 'Review the deployment scripts', lastActivity: now() - 45 * MIN, running: false, managed: false },
@@ -387,6 +389,7 @@ const server = http.createServer(async (req, res) => {
       { who: 'step', text: 'Edit: src/checkout.ts' },
       { who: 'step', text: 'Bash: npm test -- checkout' },
       { who: 'claude', text: 'Done. All 14 checkout tests pass.\n\n- moved `round()` after tax\n- added a test for a 3-item cart with a coupon' },
+      ...(said.get(s.id) ?? []),
     ] })
   }
   // Phone: one made-up LAN address, no Tailscale; the QR link points nowhere real.
@@ -521,7 +524,13 @@ const server = http.createServer(async (req, res) => {
     } else if (m[2] === 'ack') {
       Object.assign(s, { state: 'idle', waitingSince: null, card: null, now: 'Ready for a new task' }); upsert(s)
     } else if (s.card?.kind === 'asking') { resume(s, 'Continuing with your reply') }
-    else { s.log.push({ t: now(), text: `Input: ${body.text}` }); upsert(s) }
+    else {
+      s.log.push({ t: now(), text: `Input: ${body.text}` }); upsert(s)
+      // like a real agent: it reads the message a little later, then answers
+      const say = (who, text) => { said.set(s.id, [...(said.get(s.id) ?? []), { who, text }]); upsert(s) }
+      setTimeout(() => say('you', body.text), 4000)
+      setTimeout(() => say('claude', body.text.startsWith('/') ? `Ran \`${body.text.split(' ')[0]}\`. (demo reply)` : 'I have your message and will work on it. (demo reply)'), 7000)
+    }
     return json(200, { ok: true })
   }
   // static dist (SPA)

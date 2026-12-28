@@ -71,7 +71,8 @@ watch(chatTick, async () => {
   if (!chatOpen.value) { chatOpen.value = true; history.pushState({ awChat: true }, '') }
 })
 function closeChat() { if (history.state?.awChat) history.back(); else chatOpen.value = false }
-const onPop = () => { chatOpen.value = false }
+// Back from a picture opened in the chat lands on the chat's own entry: it stays open.
+const onPop = () => { if (!history.state?.awChat) chatOpen.value = false }
 watch(tab, (t) => { if (t !== 'chats' && chatOpen.value) closeChat() })
 // Phone: the Chats tab is the list or one chat. Wide: World or Chats on the left, a chat or the terminal beside it.
 const listShown = computed(() => (phone.value ? tab.value === 'chats' && !chatOpen.value : ui.left === 'chats'))

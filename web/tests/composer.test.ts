@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { chatRows, commandQuery, matchCommands, splitUploads, withFiles } from '../src/logic'
-import type { Command } from '../src/types'
+import { chatRows, commandQuery, matchCommands, splitUploads, stillWaiting, waitingFor, withFiles } from '../src/logic'
+import type { Command, Turn } from '../src/types'
 import { mk } from './helpers'
 
 const P = '/home/me/.config/agent-worlds/uploads/1766900000000-0a1b2c3d.jpg', V = P.replace('.jpg', '.mp4')
@@ -36,5 +36,25 @@ describe('the "/" menu', () => {
     const all = [c('/issue', 'claim it'), c('/re-claim'), c('$claim-all'), c('/claim'), c('/zzz')]
     expect(matchCommands(all, 'claim').map((x) => x.name)).toEqual(['/claim', '$claim-all', '/re-claim', '/issue'])
     expect(matchCommands(all, '')).toEqual(all)
+  })
+})
+
+describe('messages the conversation does not show yet', () => {
+  const you = (text: string): Turn => ({ who: 'you', text })
+  it('keeps each one until it appears, also the same words sent again', () => {
+    const before = [you('go')]
+    const first = waitingFor('go', before, [], 0)
+    const second = waitingFor('go', before, [first], 0)
+    const other = waitingFor('/compact', before, [first, second], 0)
+    const all = [first, second, other]
+    expect(stillWaiting(all, before, true, 1)).toEqual(all)
+    expect(stillWaiting(all, [...before, you('go')], true, 1)).toEqual([second, other])
+    expect(stillWaiting(all, [...before, you('go'), you('go'), you('/compact')], true, 1)).toEqual([])
+  })
+  it('does not show one as waiting for ever once the agent is idle', () => {
+    const w = [waitingFor('/usage', [], [], 0)]
+    expect(stillWaiting(w, [], true, 600_000)).toEqual(w)
+    expect(stillWaiting(w, [], false, 60_000)).toEqual(w)
+    expect(stillWaiting(w, [], false, 120_000)).toEqual([])
   })
 })

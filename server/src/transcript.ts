@@ -207,11 +207,19 @@ export function slashCommand(e: Entry): string | null {
   return args ? `${name} ${args}` : name;
 }
 
+/** A message you sent while Claude was working. It is recorded only as an attachment, never as a prompt of its own; the same
+ *  record also carries notes from other agents and finished background tasks, which are not yours. */
+function queuedPrompt(e: Entry): string | null {
+  const a = e.type === 'attachment' ? e.attachment : null;
+  if (a?.type !== 'queued_command' || a.commandMode !== 'prompt' || a.isMeta || (a.origin && a.origin.kind !== 'human')) return null;
+  return textOf(a.prompt).trim() || null;
+}
+
 /** The conversation as turns, oldest first: what you typed, what Claude wrote, and one line per tool step. */
 export function conversation(entries: Entry[]): Turn[] {
   const turns: Turn[] = [];
   for (const e of entries) {
-    const p = userPrompt(e) ?? slashCommand(e);
+    const p = userPrompt(e) ?? slashCommand(e) ?? queuedPrompt(e);
     if (p) { turns.push({ who: 'you', text: p }); continue; }
     if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) continue;
     for (const c of e.message.content) {
