@@ -19,7 +19,8 @@ export interface StoreState {
   filter: string
   now: number
   /** A session we just asked the server to start; selected when its upsert arrives. */
-  pending: { tmux: string; until: number } | null
+  /** `asked`: you started or resumed it, so it opens when it shows up. */
+  pending: { tmux: string; until: number; asked?: boolean } | null
   /** Claude processes running outside Agent Worlds. */
   unmanaged: Unmanaged[]
   /** Newer code is on disk: offer "Update now". */
@@ -45,6 +46,10 @@ export function claimPending(st: StoreState, s: Session, now = Date.now()): bool
   st.pending = null
   return true
 }
+
+/** Whether this message brought the session `waiting` was for. A wait that only ran out brings nothing: opening the selected session then would open one you never picked. */
+export const arrived = (st: StoreState, waiting: StoreState['pending'], msg: ServerMessage): boolean =>
+  !!waiting && !st.pending && msg.type === 'session' && st.selectedId === msg.session.id && (msg.session.tmux?.session ?? msg.session.direct) === waiting.tmux
 
 /** Returns the session that has just started needing the user (for alerts), if any. */
 export function applyMessage(st: StoreState, msg: ServerMessage): Session | null {
@@ -388,7 +393,7 @@ export async function fetchClaudeDefault(): Promise<string | null> {
 /** Selects the session running in tmux session `name` as soon as it shows up (or now, if it already has). */
 function followNew(name: unknown): void {
   if (typeof name !== 'string') return
-  state.pending = { tmux: name, until: Date.now() + 60000 }
+  state.pending = { tmux: name, until: Date.now() + 60000, asked: true }
   const known = Object.values(state.sessions).find((x) => (x.tmux?.session ?? x.direct) === name)
   if (known) { state.pending = null; showFollowed(known.id) } // upsert beat the HTTP response
 }
@@ -458,7 +463,8 @@ export function connect(): void {
     try { m = JSON.parse(String(e.data)) as ServerMessage } catch { return /* ignore a malformed frame */ }
     const waiting = state.pending
     const a = applyMessage(state, m)
-    if (waiting && !state.pending && state.selectedId) showFollowed(state.selectedId)
+    // On a phone showing it opens it over the page, so only when you asked for it; an open chat follows its terminal by itself.
+    if (arrived(state, waiting, m) && (waiting!.asked || !phone.value)) showFollowed(state.selectedId!)
     // the selected terminal's next session never came: select another once the wait is over
     if (m.type === 'session-removed' && state.pending) setTimeout(() => keepSelection(state), state.pending.until - Date.now() + 50)
     if (a) alertNeedsYou(a, groups.value.findIndex((g) => g.world === worldOf(a)), worldOf(a)?.name ?? '')
@@ -509,6 +515,12 @@ function savedViews(): Views {
   } catch { return { left: 'world', pane: 'term', worldDesign: 'classic', layout: 'full', split: 45 } }
 }
 
+/** A phone, upright or on its side: one column, a bar at the bottom, and a session fills the screen. style.css uses the same query. */
+const phoneQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 699px), (max-height: 480px) and (pointer: coarse)') : null
+export const phone = ref(!!phoneQuery?.matches)
+phoneQuery?.addEventListener('change', (e) => { phone.value = e.matches })
+export type PhoneView = 'chat' | 'term' | 'changes' | 'details'
+
 /** Dialog state shared by the header, rooms and detail panel. */
 /** recentRepo: Recent sessions shows only that repo's (its folder and worktrees); null shows all. */
 export const ui = reactive({ ...savedViews(), worldsOpen: false, setupRepo: null as string | null,
@@ -516,6 +528,8 @@ export const ui = reactive({ ...savedViews(), worldsOpen: false, setupRepo: null
   chatDrawer: false,
   /** The one person whose card is open, in whichever room they are. */
   card: null as string | null,
+  /** Phone: which view of the open session shows. */
+  phoneView: 'chat' as PhoneView,
   /** Full height layout: the floating Needs you and details panel. */
   needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false,
   /** The session whose Changes view is open. */

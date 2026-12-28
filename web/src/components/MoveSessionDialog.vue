@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { nameOf } from '../logic'
 import { state, moveSession, showToast } from '../store'
 
 /** Moves one session to another world. Its repo stays where it is, and so do the repo's other sessions. */
@@ -10,7 +11,7 @@ async function move(worldId: string) {
   const w = state.worlds.find((x) => x.id === worldId)
   if (!w || !s.value) return
   const r = await moveSession(s.value.id, w.id)
-  if (r.ok) { showToast(`This ${s.value.repoName} session is now in ${w.name}.`); emit('close') } else showToast(r.error)
+  if (r.ok) { showToast(`${nameOf(s.value)} is now in ${w.name}.`); emit('close') } else showToast(r.error)
 }
 </script>
 

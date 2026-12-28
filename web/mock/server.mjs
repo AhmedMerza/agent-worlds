@@ -317,6 +317,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/agents/default') return json(200, { default: 'codex' })
   if (req.method === 'POST' && url.pathname === '/api/agents/spawn') return json(200, { spawn: { claude: ['sonnet'], codex: [] } })
   if (req.method === 'GET' && url.pathname === '/api/history') return json(200, { sessions: history })
+  const ctl = url.pathname.match(/^\/api\/sessions\/([^/]+)\/(end|label|world)$/)
+  if (ctl && req.method === 'POST' && sessions.has(decodeURIComponent(ctl[1]))) {
+    const id = decodeURIComponent(ctl[1]), body = await readBody(req)
+    if (ctl[2] === 'label') upsert(Object.assign(sessions.get(id), { label: body.label || undefined }))
+    else if (ctl[2] === 'world') upsert(Object.assign(sessions.get(id), { worldId: body.worldId }))
+    else { sessions.delete(id); broadcast({ type: 'session-removed', id }) }
+    return json(200, { ok: true })
+  }
   if (req.method === 'POST' && url.pathname === '/api/sessions/resume-all') {
     // MOCK_RECOVERY=gone: the interrupted session's worktree was deleted, so nothing resumes.
     if (process.env.MOCK_RECOVERY === 'gone') return json(200, { started: [], failed: recoverable.map((s) => ({ id: s.id, error: `folder no longer exists: ${s.cwd}` })) })
@@ -393,7 +401,7 @@ const server = http.createServer(async (req, res) => {
     ] })
   }
   // Phone: one made-up LAN address, no Tailscale; the QR link points nowhere real.
-  if (req.method === 'GET' && url.pathname === '/api/phone') return json(200, { port: PORT, addresses: [{ address: '192.168.1.20', kind: 'lan', iface: 'wlan0', allowed: phoneAllowed }] })
+  if (req.method === 'GET' && url.pathname === '/api/phone') return json(200, { port: PORT, addresses: [{ address: '192.168.1.20', kind: 'lan', iface: 'wlan0', allowed: phoneAllowed }], passwordSet: false, tunnel: null, funnel: { url: null } })
   if (req.method === 'POST' && url.pathname === '/api/phone/allow') { phoneAllowed = (await readBody(req)).allow === true; return json(200, { ok: true }) }
   if (req.method === 'POST' && url.pathname === '/api/phone/pair') return phoneAllowed ? json(200, { url: `http://192.168.1.20:${PORT}/pair/demo-${Date.now().toString(36)}`, expiresAt: Date.now() + 300_000 }) : json(400, { error: 'phones are not allowed on that address' })
   if (req.method === 'POST' && url.pathname === '/api/sessions/resume') {
