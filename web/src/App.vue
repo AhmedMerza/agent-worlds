@@ -346,6 +346,6 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     <RecentDialog v-if="ui.recentOpen" @close="ui.recentOpen = false" />
     <Transition :css="false" @leave="leaveOverlay"><CaptureDialog v-if="ui.captureOpen" ref="capture" @close="ui.captureOpen = false" /></Transition>
     <NewTaskDialog v-if="newTaskWorld !== null" :world-id="newTaskWorld" :run="newTaskRun" :fixed-world="newTaskFixed" @close="newTaskWorld = null" />
-    <div :class="['toast', { on: toastOn }]" role="status">{{ state.toast?.text }}</div>
+    <div :class="['toast', { on: toastOn }]" role="status"><span>{{ state.toast?.text }}</span><button v-if="toastOn" aria-label="Close this message" @click="toastOn = false">×</button></div>
   </div>
 </template>

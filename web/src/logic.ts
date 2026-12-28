@@ -720,13 +720,15 @@ export function chatBadge(c: Card): { label: string; tone: 'wait' | 'err' | 'ok'
   if (c.kind === 'done') return { label: 'To review', tone: 'ok' }
   return { label: 'Needs you', tone: 'wait' }
 }
+/** One short line of a text that can be a whole script. */
+const brief = (s: string, max = 80): string => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t }
 /** What you just did on a card, as a line for the chat ("You allowed: npm test"). */
 export function actedLine(c: Card, did: 'allow' | 'deny' | 'ack' | { scope: string } | { answers: Record<string, string> }): string {
   if (did === 'ack') return c.kind === 'error' ? 'You dismissed the problem' : 'You marked it reviewed'
-  const what = c.kind === 'permission' ? permissionDetail(c) : ''
+  const what = c.kind === 'permission' ? brief(permissionDetail(c)) : ''
   if (did === 'deny') return `You denied: ${what}`
   if (did === 'allow') return `You allowed once: ${what}`
-  if ('answers' in did) return `You answered: ${Object.values(did.answers).join(', ')}`
+  if ('answers' in did) return `You answered: ${brief(Object.values(did.answers).join(', '))}`
   return `You always allow (${did.scope}): ${what}`
 }
 /** While a permission or question is on the agent's screen, text typed to it lands in that dialog (and its Enter picks
