@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { byProject, dateValue, doneTodos, openTodos, otherWork, periodOf, plainTitle } from '../src/updates'
 import { applyMessage, newState } from '../src/store'
-import type { Change, Session, Todo } from '../src/types'
+import type { Change, Todo } from '../src/types'
 
 const now = new Date(2026, 11, 30, 15, 0).getTime() // a Wednesday
 const change = (project: string, url: string): Change => ({ project, url, number: 1, title: 't', branch: 'b', mergedAt: now, pictures: [] })
@@ -40,11 +40,12 @@ describe('updates', () => {
     expect(openTodos(list).map((t) => t.id)).toEqual(['new', 'open'])
   })
 
-  it('otherWork: an open session is under Now today, but still told for yesterday', () => {
+  it('otherWork: a session Now lists is left out today, but still told for yesterday; a resting one is told', () => {
     const work = [{ id: 's', repo: '/r', title: 't', branches: [], hours: [1] }]
-    const open = { s: {} as Session }
+    const open = new Set(['s'])
     expect(otherWork(work, open, periodOf('today', now)!, now)).toEqual([])
     expect(otherWork(work, open, periodOf('yesterday', now)!, now)).toHaveLength(1)
+    expect(otherWork(work, new Set(), periodOf('today', now)!, now)).toHaveLength(1)
   })
 
   it('store: to-dos come with the snapshot and change live', () => {

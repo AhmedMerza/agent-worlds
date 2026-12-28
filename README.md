@@ -267,10 +267,12 @@ starts on Sunday), last week, or dates you pick, at most a year.
 - **Now**: requests waiting for you, and the sessions working at this moment.
 - **To-do**: things to do or check. **Start session** opens a new session filled in with it. When that session's branch
   is merged, the to-do ticks itself within about five minutes.
+  Started without a worktree, the branch the folder was already on does not count: tick that one yourself.
 
 Merges come from `gh` and `glab`, for the sites your worlds' repos are on, so both need to be signed in (`gh auth
 login`, `glab auth login`). Only work merged under your own account shows. The to-dos are in `todos.json` and the
-hours sessions worked in `work.json`, both in the config folder; what is older than a year is removed.
+hours sessions worked in `work.json`, both in the config folder; what is older than a year is removed. A file that
+cannot be read is kept beside it as `….bad-<time>`, never written over.
 
 ### Jobs on this computer
 

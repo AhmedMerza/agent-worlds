@@ -55,13 +55,17 @@ const deleting = ref(false)
 function edit(t: Todo) { editing.value = { id: t.id, title: t.title, note: t.note, repo: t.repo ?? '' }; deleting.value = false; failed.value = null }
 async function saveEdit() {
   const e = editing.value!
-  if (await save(e.id, () => editTodo(e.id, { title: e.title, note: e.note, repo: e.repo || null }))) editing.value = null
+  // Only a changed project is sent: the old one may be in no world any more.
+  const same = (state.todos[e.id]?.repo ?? '') === e.repo
+  if (await save(e.id, () => editTodo(e.id, { title: e.title, note: e.note, ...(same ? {} : { repo: e.repo || null }) }))) editing.value = null
 }
 async function remove() {
   const { id } = editing.value!
   if (await save(id, () => deleteTodo(id))) editing.value = null
 }
-const sessionOf = (t: Todo): Session | null => (t.start?.sessionId && state.sessions[t.start.sessionId]) || null
+/** Until its first message arrives a session is known by its terminal only. */
+const sessionOf = (t: Todo): Session | null => (!t.start ? null : t.start.sessionId ? state.sessions[t.start.sessionId]
+  : Object.values(state.sessions).find((s) => (s.tmux?.session ?? s.direct) === t.start!.terminal)) ?? null
 </script>
 
 <template>
@@ -80,7 +84,7 @@ const sessionOf = (t: Todo): Session | null => (t.start?.sessionId && state.sess
         <form v-if="editing?.id === t.id" class="todo-edit" @submit.prevent="saveEdit" @keydown.esc.stop.prevent="editing = null">
           <label>To do<textarea v-model="editing.title" class="todo-in" dir="auto" rows="2" maxlength="250" @keydown.enter.prevent="saveEdit" /></label>
           <label>Details<textarea v-model="editing.note" class="todo-in" dir="auto" rows="4" maxlength="10000" placeholder="What to look at, links, anything the session should know" /></label>
-          <label>Project<select v-model="editing.repo" class="todo-in"><option value="">No project</option><option v-for="r in repos" :key="r.path" :value="r.path">{{ r.label }}</option></select></label>
+          <label>Project<select v-model="editing.repo" class="todo-in"><option value="">No project</option><option v-if="editing.repo && !repos.some((r) => r.path === editing!.repo)" :value="editing.repo">{{ baseName(editing.repo) }} (in no world now)</option><option v-for="r in repos" :key="r.path" :value="r.path">{{ r.label }}</option></select></label>
           <div v-if="!deleting" class="actions">
             <button class="btn primary" :disabled="busy === t.id || !editing.title.trim()">Save</button>
             <button type="button" class="btn" @click="editing = null">Cancel</button>

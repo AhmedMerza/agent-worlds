@@ -49,9 +49,9 @@ export const doneTodos = (todos: Todo[], p: Period, changes: Change[]): Todo[] =
 /** Newest first: what you just added is at the top. */
 export const openTodos = (todos: Todo[]): Todo[] => todos.filter((t) => t.doneAt === null).sort((a, b) => b.createdAt - a.createdAt)
 
-/** Sessions that worked in the period without a merge. An open one is under Now, so it is left out while the period runs. */
-export const otherWork = (work: Work[], sessions: Record<string, Session>, p: Period, now: number): Work[] =>
-  work.filter((w) => !(now >= p.from && now < p.to && sessions[w.id]))
+/** Sessions that worked in the period without a merge. listed: the ones Now shows, left out while the period runs. */
+export const otherWork = (work: Work[], listed: Set<string>, p: Period, now: number): Work[] =>
+  work.filter((w) => !(now >= p.from && now < p.to && listed.has(w.id)))
 /** When it last worked in the period. */
 export const lastWorked = (w: Work, p: Period): number => Math.max(p.from, ...w.hours.map((h) => h * 3600_000).filter((t) => t < p.to))
 

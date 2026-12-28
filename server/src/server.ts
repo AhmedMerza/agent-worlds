@@ -1235,10 +1235,12 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
         via = `${p.name} · ${provider.model}`;
       }
       if (b.todo !== undefined && (typeof b.todo !== 'string' || !todos.get(b.todo))) return send(res, 400, { error: 'that to-do is gone' });
+      // Without a worktree it starts on whatever that folder is on: a merge of that branch is not this to-do's.
+      const on = b.todo && b.worktree !== true ? await (opts.deps?.branchOf ?? sys.branchOf)(b.repo) : null;
       try {
         const r = await launch({ agent, ...(provider ? { provider } : {}), repo: b.repo, task: (b.task as string) ?? '', worktree: b.worktree === true, branch: (b.branch as string) || undefined, ...(b.permissionMode !== undefined ? { permissionMode: b.permissionMode as string } : {}), ...(b.codexUnrestricted !== undefined ? { codexUnrestricted: b.codexUnrestricted as boolean } : {}), via });
         if (b.todo) {
-          todos.begin(b.todo as string, r.tmuxSession, b.repo);
+          todos.begin(b.todo as string, r.tmuxSession, b.repo, on);
           for (const s of store.sessions.values()) todos.see(s); // its first hook may have come before launch returned
         }
         return send(res, 201, { tmuxSession: r.tmuxSession });

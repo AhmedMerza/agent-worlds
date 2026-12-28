@@ -17,7 +17,7 @@ import TodoList from './TodoList.vue'
 
 /** What was done in a period, what runs or is stuck now, and what is next. Wide: side by side. Narrow: one at a time. */
 const props = defineProps<{ at?: View }>()
-const emit = defineEmits<{ close: []; start: [todo: Todo] }>()
+const emit = defineEmits<{ close: []; start: [todo: Todo]; chats: [] }>()
 const picked = ref<PeriodId>('today')
 const first = ref(dateValue(dayStart(Date.now(), -6))), last = ref(dateValue(Date.now()))
 /** The same object while the day is the same, so the clock does not reload the list. */
@@ -47,7 +47,6 @@ watch(period, load)
 
 const todos = computed(() => Object.values(state.todos))
 const ticked = computed(() => (period.value ? doneTodos(todos.value, period.value, data.value?.changes ?? []) : []))
-const others = computed(() => (period.value && data.value ? otherWork(data.value.work, state.sessions, period.value, state.now) : []))
 /** A site that could not be asked: its work is unknown, so the count is a least, and never a plain 0. */
 const doneCount = computed(() => {
   if (!data.value) return null
@@ -59,6 +58,7 @@ const stuck = computed(() => [...needsYou.value].sort((a, b) => since(a) - since
 const FEW = 5
 const allStuck = ref(false)
 const working = computed(() => sessionList.value.filter((s) => !s.parent && (s.state === 'working' || s.state === 'starting')))
+const others = computed(() => (period.value && data.value ? otherWork(data.value.work, new Set([...needsYou.value, ...working.value].map((s) => s.id)), period.value, state.now) : []))
 const resting = computed(() => sessionList.value.filter((s) => !s.parent && !needsYou.value.includes(s) && !working.value.includes(s)).length)
 const next = computed(() => openTodos(todos.value).length)
 
@@ -135,7 +135,7 @@ onUnmounted(() => { asked++; clearInterval(timer); motion?.revert(); (opener as 
             <span class="up-main"><b dir="auto">{{ nameOf(s) }}</b><span class="up-sub">{{ s.repoName }} · {{ s.busy || s.state === 'starting' ? stateLabel(s, state.now) : nowText(s.now) }}</span></span>
           </button></li>
         </TransitionGroup>
-        <p v-if="resting" class="up-none">{{ resting }} more open {{ resting === 1 ? 'session is' : 'sessions are' }} waiting for a next task. <button class="linkbtn" @click="emit('close'); ui.left = 'chats'">See them in Chats</button></p>
+        <p v-if="resting" class="up-none">{{ resting }} more open {{ resting === 1 ? 'session is' : 'sessions are' }} waiting for a next task. <button class="linkbtn" @click="emit('chats')">See them in Chats</button></p>
         </template>
       </section>
 

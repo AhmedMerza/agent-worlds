@@ -128,6 +128,7 @@ const chatDrawer = computed(() => ui.chatDrawer && !!selected.value && !selected
 watch(selected, (s) => { if (!s || s.ghost) ui.chatDrawer = false })
 const termShown = computed(() => (phone.value ? chatOpen.value && ui.phoneView === 'term' : ui.pane === 'term'))
 
+function toChats() { ui.updatesOpen = false; updatesAt.value = undefined; ui.left = 'chats'; if (tab.value !== 'chats') goTab('chats') }
 const todoCount = computed(() => openTodos(Object.values(state.todos)).length)
 function startTodo(t: Todo) {
   ui.updatesOpen = false; updatesAt.value = undefined; ui.pane = 'chat'
@@ -347,7 +348,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     <WorldsPanel v-if="ui.worldsOpen" ref="worldsPanel" @close="ui.worldsOpen = false" />
     <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" @devices="ui.phoneOpen = false; ui.devicesOpen = true" />
     <Transition :css="false" @leave="leaveOverlay"><DevicesPage v-if="ui.devicesOpen" @close="ui.devicesOpen = false" @connect="ui.devicesOpen = false; ui.phoneOpen = true" /></Transition>
-    <Transition :css="false" @leave="leaveOverlay"><UpdatesPage v-if="ui.updatesOpen" :at="updatesAt" @close="ui.updatesOpen = false; updatesAt = undefined" @start="startTodo" /></Transition>
+    <Transition :css="false" @leave="leaveOverlay"><UpdatesPage v-if="ui.updatesOpen" :at="updatesAt" @close="ui.updatesOpen = false; updatesAt = undefined" @start="startTodo" @chats="toChats" /></Transition>
     <Transition :css="false" @leave="leaveOverlay"><JobsPage v-if="ui.jobsOpen" @close="ui.jobsOpen = false" /></Transition>
     <MoveSessionDialog v-if="ui.moveSession" :session-id="ui.moveSession" @close="ui.moveSession = null" />
     <PutInWorldDialog v-if="ui.putSession" :session-id="ui.putSession" @close="ui.putSession = null" @open-worlds="ui.worldsOpen = true" />

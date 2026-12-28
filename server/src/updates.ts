@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from './child.ts';
@@ -18,13 +18,25 @@ const HOUR = 3600_000;
 function save(file: string, rows: unknown[]) {
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file + '.tmp', JSON.stringify(rows), { mode: 0o600 });
+    const fd = openSync(file + '.tmp', 'w', 0o600);
+    try { writeFileSync(fd, JSON.stringify(rows)); fsyncSync(fd); } finally { closeSync(fd); } // on the disk before it takes the place of the good one
     renameSync(file + '.tmp', file);
   } catch (e) { console.error(`[agent-worlds] cannot save ${file}`, (e as Error).message); }
 }
-/** Only rows of the right shape: a hand-edited file must not take the server down. */
+/** Only rows of the right shape: a hand-edited file must not take the server down. What can't be read is set aside, never written over. */
 function load<T>(file: string, ok: (r: any) => boolean): T[] {
-  try { const v = JSON.parse(readFileSync(file, 'utf8')); return Array.isArray(v) ? v.filter((r) => !!r && ok(r)) : []; } catch { return []; }
+  let rows: T[] = [], why = 'some entries are damaged';
+  try {
+    const v = JSON.parse(readFileSync(file, 'utf8'));
+    if (Array.isArray(v)) { rows = v.filter((r) => !!r && ok(r)); if (rows.length === v.length) return rows; }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    why = (e as Error).message;
+  }
+  const aside = `${file}.bad-${Date.now()}`;
+  try { renameSync(file, aside); console.error(`[agent-worlds] ${file}: ${why}. Kept as ${aside}`); if (rows.length) save(file, rows); }
+  catch (e) { console.error(`[agent-worlds] ${file}: ${why}, and it cannot be set aside`, (e as Error).message); }
+  return rows;
 }
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
@@ -32,6 +44,8 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 export type Seen = {
   id: string; repo: string; repoName: string; branch: string | null; label: string | null; task: string | null; state: string;
   parent: string | null; tmux: { session: string | null } | null; direct: string | null;
+  /** The branch of another folder it wrote in, such as a worktree it made itself. */
+  workBranch?: string | null;
 };
 /** Many sessions sit on these: a merge from one says nothing about the session. */
 const SHARED = new Set(['main', 'master', 'dev', 'develop', 'staging', 'HEAD']);
@@ -59,8 +73,12 @@ export class WorkLog {
   }
 
   see(s: Seen) {
-    if (s.parent || s.id.startsWith('starting:')) return;
-    let r = this.rows.get(s.id), changed = false;
+    if (s.id.startsWith('starting:')) return;
+    let r = this.rows.get(s.parent ?? s.id), changed = false;
+    if (s.parent) { // its lead's work: only its branch is noted, so a merge of it counts for the lead
+      if (r && [s.branch, s.workBranch ?? null].map((b) => addBranch(r!.branches, b)).includes(true)) this.later();
+      return;
+    }
     if (s.state === 'working') {
       const hour = Math.floor(this.now() / HOUR);
       if (!r) this.rows.set(s.id, r = { id: s.id, repo: s.repo, title: '', branches: [], hours: [] });
@@ -69,10 +87,11 @@ export class WorkLog {
     if (!r) return;
     const title = titleOf(s);
     if (r.title !== title) { r.title = title; changed = true; }
-    if (addBranch(r.branches, s.branch)) changed = true;
-    // Called for every tool call of every session: the file is written at most once per 10 s.
-    if (changed) this.timer ??= setTimeout(() => this.flush(), 10_000).unref();
+    for (const b of [s.branch, s.workBranch ?? null]) if (addBranch(r.branches, b)) changed = true;
+    if (changed) this.later();
   }
+  /** Seen for every tool call of every session: the file is written at most once per 10 s. */
+  private later() { this.timer ??= setTimeout(() => this.flush(), 10_000).unref(); }
 
   between(from: number, to: number): Work[] {
     return [...this.rows.values()].filter((r) => r.hours.some((h) => h * HOUR < to && (h + 1) * HOUR > from)).sort((a, b) => b.hours.at(-1)! - a.hours.at(-1)!);
@@ -92,7 +111,15 @@ export type Todo = {
   /** The pull request whose merge ticked it. */
   doneBy?: string;
   /** The session started from it: its terminal until the conversation is known, then the conversation. */
-  start?: { at: number; terminal: string; sessionId: string | null; branches: string[] };
+  start?: {
+    at: number; terminal: string; sessionId: string | null; branches: string[];
+    /** The folder it was started in: the to-do's own project can be changed later. */
+    repo?: string;
+    /** The branch that folder was already on: its merge is about earlier work. */
+    skip?: string | null;
+    /** You put the to-do back then: only a later merge ticks it. */
+    after?: number;
+  };
 };
 export const TODO_TITLE = 250, TODO_NOTE = 10_000, TODO_MAX = 1000;
 
@@ -105,10 +132,14 @@ export class Todos {
     this.file = file; this.d = deps;
     for (const t of load<Todo>(file, (t) => typeof t.id === 'string' && typeof t.title === 'string' && typeof t.note === 'string' && (t.repo === null || typeof t.repo === 'string')
       && Number.isFinite(t.createdAt) && (t.doneAt === null || Number.isFinite(t.doneAt))
-      && (t.start === undefined || (!!t.start && Number.isFinite(t.start.at) && typeof t.start.terminal === 'string' && strings(t.start.branches))))) {
-      if (!t.doneAt || this.now() - t.doneAt < YEAR) this.all.set(t.id, t);
+      && (t.start === undefined || (!!t.start && Number.isFinite(t.start.at) && typeof t.start.terminal === 'string' && strings(t.start.branches) && (t.start.after === undefined || Number.isFinite(t.start.after)))))) {
+      this.all.set(t.id, t);
     }
+    this.prune();
   }
+
+  /** Done ones are kept for a year. */
+  private prune() { for (const t of this.all.values()) if (t.doneAt && this.now() - t.doneAt >= YEAR) this.all.delete(t.id); }
 
   private now() { return (this.d.now ?? Date.now)(); }
   list(): Todo[] { return [...this.all.values()]; }
@@ -128,7 +159,8 @@ export class Todos {
   add(p: Record<string, unknown>): string | Todo {
     const err = p.title === undefined ? 'title is required' : this.bad(p);
     if (err) return err;
-    if (this.all.size >= TODO_MAX) return `the list is full (${TODO_MAX})`;
+    this.prune();
+    if (this.list().filter((t) => !t.doneAt).length >= TODO_MAX) return `the list is full (${TODO_MAX})`;
     const t: Todo = { id: `${this.now().toString(36)}-${randomBytes(4).toString('hex')}`, title: (p.title as string).trim(), note: ((p.note as string) ?? '').trim(), repo: (p.repo as string) ?? null, createdAt: this.now(), doneAt: null };
     this.all.set(t.id, t);
     return this.changed(t);
@@ -143,8 +175,8 @@ export class Todos {
     if (p.note !== undefined) t.note = (p.note as string).trim();
     if (p.repo !== undefined) t.repo = p.repo as string | null;
     if (p.done === true) t.doneAt ??= this.now();
-    // Unticked by you: the merge that ticked it must not tick it again.
-    if (p.done === false) { t.doneAt = null; if (t.doneBy) { delete t.doneBy; delete t.start; } }
+    // Put back by you: a merge from before that must not tick it again.
+    if (p.done === false && t.doneAt) { if (t.start) t.start.after = Math.max(this.now(), t.doneAt + 1); t.doneAt = null; delete t.doneBy; }
     return this.changed(t);
   }
 
@@ -154,11 +186,11 @@ export class Todos {
     return true;
   }
 
-  /** A session was started from it in `terminal`. */
-  begin(id: string, terminal: string, repo: string) {
+  /** A session was started from it in `terminal`. skip: the branch `repo` was already on, when it works in that folder itself. */
+  begin(id: string, terminal: string, repo: string, skip: string | null = null) {
     const t = this.all.get(id);
     if (!t) return;
-    t.repo = repo; t.start = { at: this.now(), terminal, sessionId: null, branches: [] };
+    t.repo = repo; t.start = { at: this.now(), terminal, sessionId: null, branches: [], repo, skip };
     this.changed(t);
   }
 
@@ -171,13 +203,14 @@ export class Todos {
       if (!mine) continue;
       const first = !t.start.sessionId;
       t.start.sessionId = s.id;
-      if (addBranch(t.start.branches, s.branch) || first) this.changed(t);
+      const st = t.start, added = [s.branch, s.workBranch ?? null].map((b) => b !== st.skip && addBranch(st.branches, b));
+      if (first || added.includes(true)) this.changed(t);
     }
   }
 
   /** When the oldest session still followed was started, or null when none is: merges before it tick nothing. */
   since(): number | null {
-    const at = this.list().filter((t) => t.start?.branches.length && !t.doneAt).map((t) => t.start!.at);
+    const at = this.list().filter((t) => t.start?.branches.length && !t.doneAt).map((t) => t.start!.after ?? t.start!.at);
     return at.length ? Math.min(...at) : null;
   }
 
@@ -185,8 +218,9 @@ export class Todos {
   tick(changes: Change[], projects: Map<string, Set<string>>) {
     for (const t of this.all.values()) {
       const st = t.start;
-      if (!st || t.doneAt || !t.repo) continue;
-      const c = changes.find((c) => c.mergedAt >= st.at && st.branches.includes(c.branch) && projects.get(t.repo!)?.has(c.project));
+      if (!st || t.doneAt) continue;
+      const mine = projects.get(st.repo ?? t.repo ?? '');
+      const c = changes.find((c) => c.mergedAt >= (st.after ?? st.at) && st.branches.includes(c.branch) && mine?.has(c.project));
       if (c) { t.doneAt = c.mergedAt; t.doneBy = c.url; this.changed(t); }
     }
   }
@@ -224,22 +258,30 @@ export function picturesOf(body: string, host: string): Picture[] {
   }
   return out;
 }
-/** What `gh api` is asked for: a file of a repo through the contents API (private ones too), or an attachment as it is. */
-function githubPath(url: string): string | null {
+/**
+ * What `gh api` is asked for: a file of a repo through the contents API (private ones too), or an attachment as it is.
+ * parts: how many parts of the address are the branch's name; null when there are not that many.
+ */
+export function githubPath(url: string, parts = 1): string | null {
   if (/^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i.test(url)) return url;
-  const m = url.match(/^https:\/\/(?:raw\.githubusercontent\.com\/([\w.-]+)\/([\w.-]+)|github\.com\/([\w.-]+)\/([\w.-]+)\/(?:raw|blob))\/([\w.-]+)\/([^?#]+)(?:\?[^#]*)?$/i);
-  if (!m || m[6].split('/').some((p) => /^(?:\.|%2e){1,2}$/i.test(p))) return null;
-  return `repos/${m[1] ?? m[3]}/${m[2] ?? m[4]}/contents/${m[6]}?ref=${m[5]}`;
+  const m = url.match(/^https:\/\/(?:raw\.githubusercontent\.com\/([\w.-]+)\/([\w.-]+)|github\.com\/([\w.-]+)\/([\w.-]+)\/(?:raw|blob))\/([^?#]+)(?:\?[^#]*)?$/i);
+  const rest = m?.[5].split('/') ?? [];
+  if (!m || rest.length <= parts || rest.some((p) => !p || /^(?:\.|%2e){1,2}$/i.test(p))) return null;
+  return `repos/${m[1] ?? m[3]}/${m[2] ?? m[4]}/contents/${rest.slice(parts).join('/')}?ref=${rest.slice(0, parts).join('/').replace(/&/g, '%26')}`;
 }
 
-const GH_QUERY = 'query($q:String!,$after:String){search(query:$q,type:ISSUE,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url mergedAt headRefName body repository{nameWithOwner}}}}}';
+const GH_QUERY = 'query($q:String!,$after:String){search(query:$q,type:ISSUE,first:100,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url mergedAt headRefName body repository{nameWithOwner}}}}}';
 const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
 
 async function fromGitHub(run: Run, from: number, to: number): Promise<Change[]> {
   const out: Change[] = [];
   let after: string | null = null;
-  do { // GitHub's search stops at 1,000 results
+  do {
     const r: any = JSON.parse(String(await run('gh', ['api', 'graphql', '-f', `query=${GH_QUERY}`, '-f', `q=is:pr is:merged author:@me merged:${iso(from)}..${iso(to)}`, ...(after ? ['-f', `after=${after}`] : [])]))).data.search;
+    if (r.issueCount > 1000 && to - from > HOUR) { // its search stops at 1,000 results: ask for each half
+      const half = Math.floor((from + to) / 2);
+      return [...await fromGitHub(run, from, half), ...await fromGitHub(run, half, to)];
+    }
     for (const n of r.nodes) out.push({ url: n.url, project: `github.com/${n.repository.nameWithOwner}`.toLowerCase(), number: n.number, title: n.title, branch: n.headRefName, mergedAt: Date.parse(n.mergedAt), pictures: picturesOf(n.body ?? '', 'github.com') });
     after = r.pageInfo.hasNextPage ? r.pageInfo.endCursor : null;
   } while (after);
@@ -267,6 +309,8 @@ async function fromGitLab(run: Run, host: string, cwd: string, from: number, to:
   })).filter((c) => c.mergedAt >= from && c.mergedAt < to); // a GitLab too old for merged_after ignores it
 }
 
+/** Sites that neither gh nor glab can ask. */
+const NEITHER = /(?:^|\.)(?:bitbucket\.org|codeberg\.org|gitea\.com|sr\.ht|dev\.azure\.com|visualstudio\.com)$/;
 const FRESH_MS = 60_000;
 const PAST_MS = 30 * 60_000;
 const REMOTES_MS = 10 * 60_000;
@@ -294,11 +338,16 @@ export class Merges {
         const out = String(await this.run('git', ['-C', repo, 'remote', '-v']).catch(() => ''));
         const mine = new Set<string>();
         for (const url of new Set(out.split('\n').map((l) => l.split(/\s+/)[1]).filter(Boolean))) {
-          const p = projectOf(url);
+          let p = projectOf(url);
           if (!p) continue;
+          let host = p.slice(0, p.indexOf('/'));
+          if (!host.includes('.')) { // a name from ~/.ssh/config, such as git@github-work:me/app
+            const real = String(await this.run('ssh', ['-G', host]).catch(() => '')).match(/^hostname (\S+)$/m)?.[1].toLowerCase();
+            if (real) { p = real + p.slice(host.length); host = real; }
+          }
+          if (NEITHER.test(host)) continue;
           mine.add(p);
-          const host = p.slice(0, p.indexOf('/'));
-          if (!sites.has(host)) sites.set(host, { host, cli: cliFor(url), cwd: repo });
+          if (!sites.has(host)) sites.set(host, { host, cli: cliFor(`https://${p}`), cwd: repo });
         }
         projects.set(repo, mine);
       }));
@@ -346,7 +395,13 @@ export class Merges {
   }
 
   private fetcher(s: Site, c: Change, url: string): () => Promise<Buffer> {
-    if (s.cli === 'gh') return () => this.run('gh', ['api', '-H', 'Accept: application/vnd.github.raw', githubPath(url)!]);
+    if (s.cli === 'gh') return async () => {
+      // The address does not say where the branch's name ends (`pr-assets/x/after.png`): try one part, then more.
+      for (let parts = 1; ; parts++) {
+        try { return await this.run('gh', ['api', '-H', 'Accept: application/vnd.github.raw', githubPath(url, parts)!]); }
+        catch (e) { if (!/\b404\b/.test(String((e as { stderr?: unknown }).stderr ?? '')) || parts >= 6 || !/\/contents\//.test(githubPath(url, parts + 1) ?? '')) throw e; }
+      }
+    };
     const [, secret, name] = url.match(UPLOAD)!;
     return () => this.run('glab', ['api', `projects/${encodeURIComponent(c.project.slice(s.host.length + 1))}/uploads/${secret}/${name}`], s.cwd);
   }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { startServer } from '../src/server.ts';
 import { parseConfig } from '../src/config.ts';
 import { imageType, Merges, picturesOf, projectOf, Todos, WorkLog, type Change, type Run, type Seen } from '../src/updates.ts';
@@ -199,4 +199,76 @@ test('server: to-dos over HTTP, the work log fed by hooks, both kept over a rest
     assert.deepEqual((await b.call('GET', '/api/state')).data.todos.map((t: any) => t.title), ['Check the backup']);
     assert.equal((await b.call('GET', period)).data.work.length, 1, 'the session is gone, its work is not');
   } finally { await b.app.close(); }
+});
+
+test('a file that cannot be read is set aside, never written over', () => {
+  for (const text of ['[{"id":"a"},]', '{}', JSON.stringify([{ id: 'half' }])]) {
+    const { todos, file } = todosAt((() => { const f = join(tmp(), 'todos.json'); writeFileSync(f, text); return f; })());
+    todos.add({ title: 'new' });
+    const aside = readdirSync(dirname(file)).filter((f) => f.includes('.bad-'));
+    assert.equal(aside.length, 1);
+    assert.equal(readFileSync(join(dirname(file), aside[0]), 'utf8'), text);
+  }
+});
+
+test('Todos: the branch the folder was already on does not tick it; one made there or in another folder does', () => {
+  const x = todosAt(), t = x.todos.add({ title: 'x', repo: '/r/a' }) as { id: string };
+  x.todos.begin(t.id, 'aw-1', '/r/a', 'feat/old');
+  x.todos.see(seen({ branch: 'feat/old' }));
+  assert.equal(x.todos.since(), null);
+  x.todos.see(seen({ branch: 'feat/new', workBranch: 'fix/elsewhere' }));
+  x.todos.tick([change({ branch: 'feat/old', mergedAt: T + 5 })], projects);
+  assert.equal(x.todos.get(t.id)!.doneAt, null);
+  x.todos.edit(t.id, { repo: null }); // its project changed: the session still works in the first one
+  x.todos.tick([change({ branch: 'fix/elsewhere', mergedAt: T + 6 })], projects);
+  assert.equal(x.todos.get(t.id)!.doneAt, T + 6);
+});
+
+test('Todos: ticked by hand and put back, the earlier merge does not tick it, a later one does', () => {
+  const x = todosAt(), t = x.todos.add({ title: 'x', repo: '/r/a' }) as { id: string };
+  x.todos.begin(t.id, 'aw-1', '/r/a'); x.todos.see(seen({}));
+  x.clock.now = T + 100;
+  x.todos.edit(t.id, { done: true }); x.todos.edit(t.id, { done: false });
+  x.todos.tick([change({ mergedAt: T + 50 })], projects);
+  assert.equal(x.todos.get(t.id)!.doneAt, null);
+  x.todos.tick([change({ mergedAt: T + 200 })], projects);
+  assert.equal(x.todos.get(t.id)!.doneAt, T + 200);
+});
+
+test('Todos: ticked ones do not fill the list', () => {
+  const { file } = todosAt();
+  writeFileSync(file, JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ id: `d${i}`, title: 'x', note: '', repo: null, createdAt: T, doneAt: T }))));
+  assert.notEqual(typeof todosAt(file).todos.add({ title: 'one more' }), 'string');
+});
+
+test('WorkLog: a worker\'s branch counts for its lead', () => {
+  const log = new WorkLog(join(tmp(), 'work.json'), () => T);
+  log.see(seen({}));
+  log.see(seen({ id: 'worker', parent: 's1', branch: 'feat/part' }));
+  assert.deepEqual(log.between(T - HOUR, T + HOUR).map((w) => [w.id, w.branches]), [['s1', ['feat/x', 'feat/part']]]);
+});
+
+test('Merges: a picture on a branch with a slash in its name is found', async () => {
+  const url = 'https://github.com/me/a/blob/pr-assets/page/after.png?raw=true';
+  const { run, calls } = fakeRun((cli, args) => (cli === 'git' ? 'origin\tgit@github.com:me/a.git (fetch)\n' : args[1] === '-H'
+    ? (args[3] === 'repos/me/a/contents/after.png?ref=pr-assets/page' ? PNG as unknown as string : Object.assign(new Error('Command failed'), { stderr: 'gh: No commit found (HTTP 404)' }))
+    : JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [{ number: 1, title: 'x', url: 'https://github.com/me/a/pull/1', mergedAt: new Date(T).toISOString(), headRefName: 'b', body: `![after](${url})`, repository: { nameWithOwner: 'me/a' } }] } } })));
+  const m = new Merges(() => ['/r/a'], run);
+  await m.between(T - HOUR, T + HOUR);
+  assert.equal((await m.picture(url))?.type, 'image/png');
+  assert.equal(calls.filter((c) => c[2] === '-H').length, 2);
+});
+
+test('Merges: over 1,000 on GitHub are asked in halves; an ssh name is looked up; other sites are not asked', async () => {
+  const { run, calls } = fakeRun((cli, args) => {
+    if (cli === 'git') return 'origin\tgit@hub-work:me/a.git (fetch)\nmirror\tgit@bitbucket.org:me/a.git (fetch)\n';
+    if (cli === 'ssh') return 'user git\nhostname github.com\n';
+    if (cli !== 'gh') return new Error('not asked');
+    const [, from, to] = args.join(' ').match(/merged:(\S+)\.\.(\S+)/)!, whole = Date.parse(to) - Date.parse(from) > 9 * HOUR;
+    return JSON.stringify({ data: { search: { issueCount: whole ? 1200 : 1, pageInfo: { hasNextPage: false }, nodes: [{ number: 1, title: 'x', url: `https://github.com/me/a/pull/${from}`, mergedAt: from, headRefName: 'b', body: '', repository: { nameWithOwner: 'me/a' } }] } } });
+  });
+  const m = new Merges(() => ['/r/a'], run), r = await m.between(T - 10 * HOUR, T);
+  assert.deepEqual([r.changes.length, r.errors], [2, []]);
+  assert.deepEqual([...(await m.where()).projects.get('/r/a')!], ['github.com/me/a']);
+  assert.ok(!calls.some((c) => c[0] === 'glab'));
 });

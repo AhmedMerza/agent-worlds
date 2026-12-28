@@ -184,7 +184,7 @@ async function submit() {
         </label>
         <button type="button" class="btn" @click="browsing = true">Another folder…</button>
       </div>
-      <p v-if="todo && !todo.repo" class="why">This to-do has no project. Check the folder before you start.</p>
+      <p v-if="todo && !(todo.repo && state.worlds.some((w) => w.repos.includes(todo!.repo!)))" class="why">{{ todo.repo ? "This to-do's project is in no world now." : 'This to-do has no project.' }} Check the folder before you start.</p>
       <label>{{ asRun ? 'Task' : 'Task (optional)' }}
         <textarea v-model="task" :placeholder="asRun ? 'What the run should get done' : chosen?.task === false ? 'Names the session and its branch' : 'Leave empty to start a blank session'" />
       </label>

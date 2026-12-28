@@ -10,7 +10,7 @@ import ImageViewer from './ImageViewer.vue'
 
 /** Merged pull requests by project, to-dos you ticked, and work that was not merged. */
 const props = defineProps<{ period: Period; data: Updates | null; loading: boolean; askedAt: number; error: string; todos: Todo[]; others: Work[] }>()
-defineEmits<{ retry: [] }>()
+const emit = defineEmits<{ retry: [] }>()
 const groups = computed(() => byProject(props.data?.changes ?? []))
 const most = computed(() => Math.max(1, ...groups.value.map((g) => g.changes.length)))
 /** A short list is open; a long one starts as counts, and you open what you want. */
@@ -22,6 +22,10 @@ const toggle = (p: string) => { if (!toggled.value.delete(p)) toggled.value.add(
 const pictures = ref(new Set<string>())
 const togglePictures = (c: Change) => { if (!pictures.value.delete(c.url)) pictures.value.add(c.url) }
 const failed = ref(new Set<string>())
+/** The server knows a picture only from a list it read: the period is asked first, then the pictures again. */
+let again = false
+function retryPictures() { again = true; emit('retry') }
+watch(() => props.data, () => { if (again) { again = false; failed.value.clear() } })
 /** Taller than its box: it shows its top, and says there is more. */
 const tall = ref(new Set<string>())
 function onPicture(e: Event, url: string) { const i = e.target as HTMLImageElement; if (i.offsetHeight > i.parentElement!.clientHeight + 2) tall.value.add(url) }
@@ -88,7 +92,7 @@ watch(() => !!props.data, async (has) => {
                 <button v-if="c.pictures.length" class="linkbtn" :aria-expanded="pictures.has(c.url)" @click="togglePictures(c)">{{ pictures.has(c.url) ? 'Hide' : 'Show' }} {{ c.pictures.length }} {{ c.pictures.length === 1 ? 'picture' : 'pictures' }}</button></span>
               <span v-if="pictures.has(c.url)" class="up-pictures">
                 <figure v-for="p in c.pictures" :key="p.url">
-                  <p v-if="failed.has(p.url)" class="up-none">This picture could not be loaded. It is in <a :href="c.url" target="_blank" rel="noopener">the pull request</a>.</p>
+                  <p v-if="failed.has(p.url)" class="up-none">This picture could not be loaded. It is in <a :href="c.url" target="_blank" rel="noopener">the pull request</a>. <button class="linkbtn" :disabled="loading" @click="retryPictures">{{ loading ? 'Asking…' : 'Try again' }}</button></p>
                   <button v-else :aria-label="`Open ${p.alt || 'the picture'} full size`" @click="viewing = { src: pictureSrc(p.url), alt: p.alt || plainTitle(c.title).text }">
                     <img :src="pictureSrc(p.url)" :alt="p.alt" loading="lazy" @load="onPicture($event, p.url)" @error="failed.add(p.url)">
                     <span v-if="tall.has(p.url)" class="up-more">Open to see all of it</span>
