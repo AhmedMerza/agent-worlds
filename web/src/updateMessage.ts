@@ -8,6 +8,35 @@ export type Group = keyof UpdateMessage
 export interface Pick { key: string; group: Group; project: string; title: string; on: boolean; pictures: { alt: string; url: string }[] }
 export interface PickGroup { key: string; group: Group; name: string; picks: Pick[] }
 
+/** What you changed for one period. on: ticked by you; off: unticked by you; out: projects left out as a whole, with what is merged in them later. */
+export interface Ticks { off: string[]; on: string[]; out: string[] }
+/** out: its project is left out, so there only what you ticked yourself counts. */
+export const isTicked = (p: Pick, out: boolean, t: Ticks) => (p.on && !out ? !t.off.includes(p.key) : t.on.includes(p.key))
+export function tick(p: Pick, out: boolean, t: Ticks, on: boolean) {
+  for (const l of [t.off, t.on]) { const at = l.indexOf(p.key); if (at >= 0) l.splice(at, 1) }
+  if (on !== (p.on && !out)) (on ? t.on : t.off).push(p.key)
+}
+
+/** One writing. about: the projects in it; skipped: picked projects Claude said nothing about; items: what it was written from. */
+export interface Version { text: string; about: string[]; skipped: string[]; items: string; plain: boolean }
+/** One language's text, with the ones it replaced, the newest last. back: an earlier one was put back. */
+export interface Text extends Version { before: Version[]; back: boolean }
+export interface Draft extends Ticks { texts: Partial<Record<Lang, Text>> }
+const versionOf = ({ text, about, skipped, items, plain }: Version): Version => ({ text, about, skipped, items, plain })
+/** A new writing in place of `was`, which is kept. */
+export const replaced = (was: Text | undefined, v: Version): Text => ({ ...v, back: false, before: was ? [...was.before, ...(was.text.trim() ? [versionOf(was)] : [])].slice(-10) : [] })
+/** The newest earlier text comes back, and this one goes to the end of the line: pressing on shows them all. */
+export const swapped = (t: Text): Text => ({ ...t.before[t.before.length - 1], back: true, before: [...(t.text.trim() ? [versionOf(t)] : []), ...t.before.slice(0, -1)] })
+/** Drafts as this tab stored them; a damaged one is left out. */
+export function readDrafts(raw: string | null): Record<string, Draft> {
+  const list = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === 'string')
+  const version = (v: Version) => !!v && typeof v.text === 'string' && typeof v.items === 'string' && list(v.about) && list(v.skipped)
+  try {
+    return Object.fromEntries(Object.entries(JSON.parse(raw ?? '{}') as Record<string, Draft>).filter(([, d]) => d && list(d.off) && list(d.on) && list(d.out) && d.texts && typeof d.texts === 'object'
+      && Object.values(d.texts).every((t) => version(t) && Array.isArray(t.before) && t.before.every(version))))
+  } catch { return {} }
+}
+
 /** Merged work is ticked. Sessions and your own list may be private: you add those yourself. */
 export function picksOf(data: Updates, ticked: Todo[], doing: Session[], others: Work[], next: Todo[]): PickGroup[] {
   const todo = (group: Group) => (t: Todo): Pick => ({ key: `todo:${t.id}`, group, project: t.repo ? baseName(t.repo) : '', title: t.title, on: false, pictures: [] })
@@ -44,25 +73,33 @@ export function titleText(p: Period, lang: Lang): string {
 }
 /** Keeps a line that starts with an English name on the right in an Arabic message, in WhatsApp and email too. */
 const RLM = '\u200F'
-/** Plain text: it has to read the same in an email and in WhatsApp. A project is named only when there are several. */
+/** Half an emoji, left by a cut title: a link can't be made of it. */
+const whole = (s: string) => s.replace(/\p{Surrogate}/gu, '')
+/** Plain text: it has to read the same in an email and in WhatsApp. A project is named only when there are several; what belongs to none comes first, so it is not read as part of one. */
 export function messageText(m: UpdateMessage, p: Period, lang: Lang): string {
   const groups = (['done', 'doing', 'next'] as const).filter((g) => m[g].length)
   const named = new Set(groups.flatMap((g) => m[g].map((x) => x.project))).size > 1
-  return [titleText(p, lang), ...groups.map((g) => [HEADS[lang][g], ...m[g].flatMap((x) => [...(named && x.project ? [`${lang === 'ar' ? RLM : ''}${x.project}:`] : []), ...x.points.map((t) => `${lang === 'ar' ? RLM : ''}• ${t}`)])].join('\n'))].join('\n\n')
+  return whole([titleText(p, lang), ...groups.map((g) => [HEADS[lang][g], ...[...m[g]].sort((a, b) => Number(!!a.project) - Number(!!b.project)).flatMap((x) => [...(named && x.project ? [`${lang === 'ar' ? RLM : ''}${x.project}:`] : []), ...x.points.map((t) => `${lang === 'ar' ? RLM : ''}• ${t}`)])].join('\n'))].join('\n\n'))
 }
 
-/** A link can carry only so much text: past this some mail programs and browsers cut it or open nothing. */
-const LINK_MAX = 1900, WHATSAPP_MAX = 6000
+/** The projects a message is about, and the picked ones it says nothing about in their section. */
+export function aboutOf(m: UpdateMessage, picks: Pick[]): { about: string[]; skipped: string[] } {
+  const once = (l: string[]) => [...new Set(l)]
+  return { about: once(Object.values(m).flat().map((x) => x.project).filter(Boolean)), skipped: once(picks.filter((p) => !m[p.group].some((x) => x.project === p.project)).map((p) => p.project || 'what has no project')) }
+}
+
+/** A link can carry only so much text: past this some mail programs on a computer and browsers cut it or open nothing. Phones take more. */
+const LINK_MAX = 1900, PHONE_LINK_MAX = 8000, WHATSAPP_MAX = 6000
 /** full: the whole text is in the link. When not, it has to be pasted. */
-export function mailLink(title: string, text: string): { href: string; full: boolean } {
-  const href = `mailto:?subject=${encodeURIComponent(title)}`, body = `&body=${encodeURIComponent(text.replace(/\r?\n/g, '\r\n'))}`
-  return href.length + body.length <= LINK_MAX ? { href: href + body, full: true } : { href, full: false }
+export function mailLink(title: string, text: string, phone = false): { href: string; full: boolean } {
+  const href = `mailto:?subject=${encodeURIComponent(title)}`, body = `&body=${encodeURIComponent(whole(text).replace(/\r?\n/g, '\r\n'))}`
+  return href.length + body.length <= (phone ? PHONE_LINK_MAX : LINK_MAX) ? { href: href + body, full: true } : { href, full: false }
 }
 export function whatsappLink(text: string): { href: string; full: boolean } {
-  const href = `https://wa.me/?text=${encodeURIComponent(text)}`
+  const href = `https://wa.me/?text=${encodeURIComponent(whole(text))}`
   return href.length <= WHATSAPP_MAX ? { href, full: true } : { href: 'https://wa.me/', full: false }
 }
 
-const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' }
+const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/bmp': 'bmp' }
 /** `2-after.png`: in the order you picked them, named by what they show. */
 export const pictureName = (n: number, alt: string, type: string): string => `${n}-${alt.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'picture'}.${EXT[type] ?? 'png'}`

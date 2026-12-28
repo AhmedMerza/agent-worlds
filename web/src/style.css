@@ -1248,9 +1248,13 @@ button.job-card[aria-pressed="true"]{border-color:var(--work);box-shadow:inset 0
 .pu-first{flex-wrap:wrap}.pu-first .btn{flex:1 1 auto}
 .pu-lang button:disabled{opacity:.5;cursor:not-allowed}
 .pu-period .up-periods{flex-wrap:wrap;margin-bottom:4px}
-.pu-out{margin:-6px 14px 0 46px;font-size:13px;color:var(--muted)}
+.pu-out{margin:-6px 14px 0 46px;padding-bottom:12px;font-size:13px;color:var(--muted)}
 .pu-out:dir(rtl){margin:-6px 46px 0 14px}
+.pu-out:has(button){padding-bottom:0}
 .pu-out .linkbtn{font-size:13px}
+.pu h3:focus{outline:none}
+.pu .pu-remove{align-self:stretch;border-top:1px solid var(--line);text-align:center}
+@media (max-height:480px){.pu-send .up-none{display:none}}
 .pu-about{color:var(--ink);font-weight:400;overflow-wrap:anywhere}
 .pu input[type=date]{min-height:44px}
 .pu-send{flex-direction:column}
@@ -1268,7 +1272,7 @@ button.job-card[aria-pressed="true"]{border-color:var(--work);box-shadow:inset 0
   .pu-body > section > *{flex:none}
   .pu-message{border-inline-start:1px solid var(--line)}
   .pu-message > *{max-width:900px}
-  .pu-first,.pu-back{display:none}
+  .pu-first,.pu-back,.pu-newer{display:none}
   .pu-send{padding-inline:calc(40% + 25px) 24px}
   .pu-ways .btn{flex:0 1 auto;min-width:120px}
 }

@@ -295,17 +295,36 @@ test('update message: the request is checked', () => {
 
 test('server: the update message over HTTP; a Claude that fails is said, not hidden', async () => {
   const TOKEN = 'f'.repeat(64), H = { 'x-aw-token': TOKEN, 'content-type': 'application/json' };
-  let fail = false;
+  let fail = false, asked: AbortSignal | undefined, hang = false;
   const app = startServer({ ...parseConfig({ worlds: [{ id: 'w', name: 'W', repos: [tmp()] }] }), port: 0 }, TOKEN, { home: tmp(), procRoot: join(tmp(), 'none'),
-    compose: async (i, lang) => { if (fail) throw new Error('secret path'); return { done: [{ project: lang, points: i.map((x) => x.title) }], doing: [], next: [] }; } });
+    compose: async (i, lang, stop) => { asked = stop; if (hang) await new Promise((ok) => stop!.addEventListener('abort', ok)); if (fail) throw new Error('secret path'); return { done: [{ project: lang, points: i.map((x) => x.title) }], doing: [], next: [] }; } });
   await app.listen();
   try {
-    const post = (body: unknown, headers: Record<string, string> = H) => fetch(`http://127.0.0.1:${(app.server.address() as { port: number }).port}/api/updates/message`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const post = (body: unknown, headers: Record<string, string> = H, signal?: AbortSignal) => fetch(`http://127.0.0.1:${(app.server.address() as { port: number }).port}/api/updates/message`, { method: 'POST', headers, body: JSON.stringify(body), signal });
     assert.deepEqual(await (await post({ lang: 'ar', items: items.slice(0, 1) })).json(), { message: { done: [{ project: 'ar', points: ['Add x'] }], doing: [], next: [] } });
+    assert.equal(asked!.aborted, false, 'a finished answer stops nothing');
+    hang = true;
+    const leave = new AbortController(), left = post({ lang: 'en', items }, H, leave.signal);
+    asked = undefined;
+    while (!asked) await new Promise((ok) => setTimeout(ok, 5));
+    leave.abort();
+    await assert.rejects(left);
+    for (let n = 0; n < 400 && !(asked as AbortSignal).aborted; n++) await new Promise((ok) => setTimeout(ok, 5));
+    assert.equal((asked as AbortSignal).aborted, true, 'leaving stops Claude');
+    hang = false;
     assert.equal((await post({ lang: 'en', items: [] })).status, 400);
     assert.equal((await post({ lang: 'en', items }, { 'content-type': 'application/json' })).status, 401);
     fail = true;
     const r = await post({ lang: 'en', items });
     assert.deepEqual([r.status, await r.json()], [502, { error: 'Claude did not answer' }]);
   } finally { await app.close(); }
+});
+
+test('update message: a stop ends the Claude that is writing', async () => {
+  const bin = join(tmp(), 'claude'), stop = new AbortController(), t0 = Date.now();
+  writeFileSync(bin, '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 });
+  const r = composeWith(bin)([{ group: 'done', project: 'a', title: 'x' }], 'en', stop.signal);
+  setTimeout(() => stop.abort(), 100);
+  await assert.rejects(r, /SIGKILL/);
+  assert.ok(Date.now() - t0 < 10_000);
 });

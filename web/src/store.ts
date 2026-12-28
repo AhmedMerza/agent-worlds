@@ -218,10 +218,10 @@ async function post(path: string, body?: unknown): Promise<boolean> {
 }
 const base = (id: string) => `/api/sessions/${encodeURIComponent(id)}`
 type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string }
-async function api<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+async function api<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<ApiResult<T>> {
   try {
     const raw = body instanceof Blob // a file goes up as-is
-    const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': raw ? body.type || 'application/octet-stream' : 'application/json' }, body: raw ? body : body === undefined ? undefined : JSON.stringify(body) })
+    const r = await fetch(path, { method, signal, credentials: 'same-origin', headers: { 'Content-Type': raw ? body.type || 'application/octet-stream' : 'application/json' }, body: raw ? body : body === undefined ? undefined : JSON.stringify(body) })
     let data: unknown = null
     try { data = await r.json() } catch { /* empty body */ }
     return r.ok ? { ok: true, data: data as T } : { ok: false, error: errorText(r.status, data) }
@@ -245,7 +245,7 @@ export const retryCapture = (id: string) => api<{ capture: Capture }>('POST', `$
 export const deleteCapture = (id: string) => api<unknown>('DELETE', cap(id))
 export const captureTranscript = (id: string) => api<{ transcript: string | null }>('GET', `${cap(id)}/transcript`)
 export const fetchUpdates = (from: number, to: number) => api<Updates>('GET', `/api/updates?from=${from}&to=${to}`)
-export const writeUpdate = (lang: 'en' | 'ar', items: { group: keyof UpdateMessage; project: string; title: string }[]) => api<{ message: UpdateMessage }>('POST', '/api/updates/message', { lang, items })
+export const writeUpdate = (lang: 'en' | 'ar', items: { group: keyof UpdateMessage; project: string; title: string }[], signal?: AbortSignal) => api<{ message: UpdateMessage }>('POST', '/api/updates/message', { lang, items }, signal)
 export const pictureSrc = (url: string) => `/api/updates/picture?url=${encodeURIComponent(url)}`
 export const addTodo = (t: { title: string; note?: string; repo?: string | null }) => api<{ todo: Todo }>('POST', '/api/todos', t)
 export const editTodo = (id: string, patch: { title?: string; note?: string; repo?: string | null; done?: boolean }) => api<{ todo: Todo }>('PATCH', `/api/todos/${encodeURIComponent(id)}`, patch)

@@ -41,14 +41,15 @@ function up() { setTimeout(() => { drag = null }) }
 // Back closes the picture, not the page or chat under it: it gets a history entry of its own.
 const onPop = () => emit('close')
 let closing = false
+const entry = `${Date.now()}.${Math.random()}` // its own: other entries can carry an older one, as after a reload
 const close = () => { if (!closing) { closing = true; history.back() } } // a double tap must not go back twice
 const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
 const closeBtn = ref<HTMLButtonElement | null>(null)
 const back = document.activeElement as HTMLElement | null
-onMounted(() => { history.pushState({ ...history.state, awViewer: true }, ''); window.addEventListener('popstate', onPop); window.addEventListener('keydown', key, true); closeBtn.value?.focus() })
+onMounted(() => { history.pushState({ ...history.state, awViewer: entry }, ''); window.addEventListener('popstate', onPop); window.addEventListener('keydown', key, true); closeBtn.value?.focus() })
 onUnmounted(() => {
   window.removeEventListener('popstate', onPop)
-  if (history.state?.awViewer) history.back() // closed from outside: its entry goes too
+  if (history.state?.awViewer === entry) history.back() // closed from outside: its entry goes too
   window.removeEventListener('keydown', key, true); back?.focus?.({ preventScroll: true })
 })
 </script>

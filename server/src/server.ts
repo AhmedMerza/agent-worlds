@@ -1392,8 +1392,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (url.pathname === '/api/updates/message' && method === 'POST') {
       const r = readItems(await readBody(req));
       if (typeof r === 'string') return send(res, 400, { error: r });
-      try { return send(res, 200, { message: await compose(r.items, r.lang) }); }
-      catch (e) { console.error('[agent-worlds] update message', (e as Error).message); return send(res, 502, { error: 'Claude did not answer' }); }
+      const gone = new AbortController(); // you pressed Stop or left: Claude stops too
+      res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+      try { return send(res, 200, { message: await compose(r.items, r.lang, gone.signal) }); }
+      catch (e) { if (gone.signal.aborted) return; console.error('[agent-worlds] update message', (e as Error).message); return send(res, 502, { error: 'Claude did not answer' }); }
     }
     if (url.pathname === '/api/todos' && method === 'POST') {
       const r = todos.add(await readBody(req));

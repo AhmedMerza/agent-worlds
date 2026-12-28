@@ -29,9 +29,9 @@ export type Summarise = (bin: string, transcript: string) => Promise<Summary>;
 
 /**
  * Run `claude -p --model haiku` once with structured output and return the parsed object.
- * Its own hooks are disabled so it never reports to us. Rejects on a non-zero exit, a timeout or no structured output.
+ * Its own hooks are disabled so it never reports to us. Rejects on a non-zero exit, a timeout, a stop or no structured output.
  */
-export const claudeJson = (bin: string, system: string, schema: string, input: string, timeoutMs: number): Promise<unknown> => new Promise((ok, fail) => {
+export const claudeJson = (bin: string, system: string, schema: string, input: string, timeoutMs: number, stop?: AbortSignal): Promise<unknown> => new Promise((ok, fail) => {
   const dir = mkdtempSync(join(tmpdir(), 'aw-claude-'));
   const args = ['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence', '--restricted', '--strict-mcp-config',
     '--append-system-prompt', system, '--json-schema', schema];
@@ -40,6 +40,7 @@ export const claudeJson = (bin: string, system: string, schema: string, input: s
   let err = '';
   let inputError: Error | null = null;
   const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+  if (stop?.aborted) child.kill('SIGKILL'); else stop?.addEventListener('abort', () => child.kill('SIGKILL'), { once: true });
   child.stdout.on('data', (d) => { if (out.length < 1_000_000) out += d; });
   child.stderr.on('data', (d) => { if (err.length < 4000) err += d; });
   // A fast failure can close stdin before the input is written; close below prefers its exit error.

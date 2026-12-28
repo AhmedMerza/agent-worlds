@@ -1,21 +1,22 @@
 <script lang="ts">
 import { reactive as keep, ref as keepRef, shallowReactive as keepShallow, watch as keepWatch } from 'vue'
-import type { Lang as L } from '../updateMessage'
-/** One language's text. items: what it was written from. before: the text a new writing replaced. about: its projects. */
-interface Text { about: string[]; text: string; written: string; items: string; plain: boolean; before: string }
-interface Draft { off: string[]; on: string[]; texts: Partial<Record<L, Text>> }
+import { readDrafts, type Draft, type Lang as L } from '../updateMessage'
 interface Shot { key: string; src: string; alt: string; title: string; mine?: File }
 interface Shots { added: Shot[]; files: Map<string, File | null> }
 // What you picked and wrote for a period, kept in this tab: a phone drops a page in the background. Pictures are kept until a reload.
-const DRAFTS = 'aw-update-drafts-1' // another shape needs another name
-const drafts = keep<Record<string, Draft>>((() => { try { return JSON.parse(sessionStorage.getItem(DRAFTS) ?? '{}') } catch { return {} } })())
+const DRAFTS = 'aw-update-drafts-2' // another shape needs another name
+const drafts = keep<Record<string, Draft>>((() => { try { return readDrafts(sessionStorage.getItem(DRAFTS)) } catch { return {} } })())
 keepWatch(drafts, () => { try { sessionStorage.setItem(DRAFTS, JSON.stringify(drafts)) } catch { /* full or private: this visit only */ } })
 const kept: Record<string, Shots> = {}
 const read = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
 const store = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private window: this visit only */ } }
 const lang = keepRef<L>((read('aw-update-lang') ?? navigator.language).startsWith('ar') ? 'ar' : 'en')
-/** Projects you left out as a whole: they stay out of every period, until you tick something in them. */
-const leftOut = keep(new Set<string>((() => { try { const v = JSON.parse(read('aw-update-left-out') ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [] } catch { return [] } })()))
+/** Projects you always leave out: of every period, until you tick the whole project. */
+const LEFT = 'aw-update-left-out'
+const readLeft = (): string[] => { try { const v = JSON.parse(read(LEFT) ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [] } catch { return [] } }
+const leftOut = keep(new Set(readLeft()))
+// Another tab changed them: this one must not write its older list over it.
+window.addEventListener('storage', (e) => { if (e.key === LEFT) { leftOut.clear(); for (const k of readLeft()) leftOut.add(k) } })
 </script>
 
 <script setup lang="ts">
@@ -24,7 +25,7 @@ import { pictureSrc, showToast, writeUpdate } from '../store'
 import { copyText } from '../clipboard'
 import type { Period } from '../updates'
 import { periodText } from '../updates'
-import { mailLink, messageText, pictureName, plainMessage, titleText, whatsappLink, type Lang, type Pick, type PickGroup } from '../updateMessage'
+import { aboutOf, isTicked, mailLink, messageText, pictureName, plainMessage, replaced, swapped, tick, titleText, whatsappLink, type Lang, type Pick, type PickGroup } from '../updateMessage'
 import { enterRow, leaveRow, openOverlay, pop, slideIn } from '../motion'
 import ImageViewer from './ImageViewer.vue'
 
@@ -32,34 +33,34 @@ import ImageViewer from './ImageViewer.vue'
 const props = defineProps<{ period: Period; ready: boolean; loading: boolean; error: string; groups: PickGroup[]; missing: string[] }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const id = computed(() => `${props.period.from}-${props.period.to}`)
-const draft = computed(() => { drafts[id.value] ??= { off: [], on: [], texts: {} }; return drafts[id.value] }) // read back: `??=` gives the plain object, whose changes nothing sees
+const draft = computed(() => { drafts[id.value] ??= { off: [], on: [], out: [], texts: {} }; return drafts[id.value] }) // read back: `??=` gives the plain object, whose changes nothing sees
 /** As the period was when you came to it: rows must not move under your finger. */
 const groups = shallowRef<PickGroup[]>([])
-watch([id, () => props.ready], ([, ready]) => { groups.value = ready ? props.groups : [] }, { immediate: true })
+const asked = shallowRef<string[]>([])
+function take() { groups.value = props.ready ? props.groups : []; asked.value = props.ready ? props.missing : [] }
+watch([id, () => props.ready], take, { immediate: true })
+/** Came in since: said, and shown when you ask. Sessions come and go, so they don't count. */
+const newer = computed(() => { const have = new Set(all.value.map((p) => p.key)); return props.ready ? props.groups.flatMap((g) => g.picks).filter((p) => p.group !== 'doing' && !have.has(p.key)).length : 0 })
+/** Of this list, not of a later answer. */
+const unasked = computed(() => asked.value.filter((h) => newer.value || props.missing.includes(h)))
 const all = computed(() => groups.value.flatMap((g) => g.picks))
 watch(lang, (l) => store('aw-update-lang', l))
-watch(leftOut, (s) => store('aw-update-left-out', JSON.stringify([...s])))
+watch(leftOut, (s) => store(LEFT, JSON.stringify([...s])))
 
 // ---- 1: items ----
-const isOut = (g: PickGroup) => g.picks[0].on && leftOut.has(g.key)
-const isOn = (p: Pick, g: PickGroup) => (p.on ? !isOut(g) && !draft.value.off.includes(p.key) : draft.value.on.includes(p.key))
-function put(p: Pick, on: boolean) {
-  const list = p.on ? draft.value.off : draft.value.on, listed = p.on ? !on : on, at = list.indexOf(p.key)
-  if (listed && at < 0) list.push(p.key); else if (!listed && at >= 0) list.splice(at, 1)
-}
-function set(p: Pick, g: PickGroup) {
-  const on = !isOn(p, g)
-  if (isOut(g)) { for (const x of g.picks) put(x, false); leftOut.delete(g.key) } // one of a left-out project: only that one
-  put(p, on)
-}
+const isAlways = (g: PickGroup) => g.picks[0].on && leftOut.has(g.key)
+const isOut = (g: PickGroup) => g.picks[0].on && (leftOut.has(g.key) || draft.value.out.includes(g.key))
+const isOn = (p: Pick, g: PickGroup) => isTicked(p, isOut(g), draft.value)
+const set = (p: Pick, g: PickGroup) => tick(p, isOut(g), draft.value, !isOn(p, g))
 const onIn = (g: PickGroup) => g.picks.filter((p) => isOn(p, g)).length
 function setAll(g: PickGroup) {
   const on = onIn(g) < g.picks.length
-  if (g.picks[0].on) { if (on) leftOut.delete(g.key); else leftOut.add(g.key) }
-  for (const p of g.picks) put(p, on)
+  const out = draft.value.out.filter((k) => k !== g.key)
+  if (on) leftOut.delete(g.key); else if (g.picks[0].on) out.push(g.key)
+  draft.value.out = out
+  for (const p of g.picks) tick(p, isOut(g), draft.value, on)
 }
-/** Out of this period only: its items stay unticked here, and are ticked elsewhere. */
-function onlyHere(g: PickGroup) { for (const p of g.picks) put(p, false); leftOut.delete(g.key) }
+function always(g: PickGroup) { leftOut.add(g.key); for (const p of g.picks) tick(p, true, draft.value, false) }
 const picked = computed(() => groups.value.flatMap((g) => g.picks.filter((p) => isOn(p, g))))
 const SHORT = 12
 const toggled = ref(new Set<string>())
@@ -83,27 +84,41 @@ const cant = computed(() => writing.value || !props.ready || !picked.value.lengt
 const writeLabel = computed(() => (writing.value ? 'Writing…' : !props.ready ? (props.loading ? 'Getting the items…' : 'Pick the days first') : !picked.value.length ? 'Tick at least one item' : `${now.value ? 'Write again' : 'Write'} in ${langName.value} from ${picked.value.length} ${picked.value.length === 1 ? 'item' : 'items'}`))
 let clock: ReturnType<typeof setInterval> | undefined
 let turn = 0
+let asking: AbortController | undefined
+/** Claude did not answer: the text you had is left alone. */
+const failed = ref(false)
 async function write() {
   if (cant.value) return
   const mine = ++turn, items = picked.value, l = lang.value, d = draft.value, from = signature.value, period = props.period
-  writing.value = true; secs.value = 0; go(2)
+  writing.value = true; failed.value = false; secs.value = 0; go(2); keepFocus()
+  asking = new AbortController()
   clock = setInterval(() => { secs.value++ }, 1000)
-  const r = await writeUpdate(l, items.map(({ group, project, title }) => ({ group, project, title })))
+  const r = await writeUpdate(l, items.map(({ group, project, title }) => ({ group, project, title })), asking.signal)
   if (mine !== turn) return
   stop()
-  const was = d.texts[l], text = messageText(r.ok ? r.data.message : plainMessage(items), period, l)
-  d.texts[l] = { about: [...new Set(items.map((p) => p.project).filter(Boolean))], text, written: text, items: from, plain: !r.ok, before: was && was.text !== was.written ? was.text : was?.before ?? '' }
+  const was = d.texts[l]
+  keepFocus()
+  if (!r.ok && was?.text.trim()) { failed.value = true; return }
+  const m = r.ok ? r.data.message : plainMessage(items)
+  d.texts[l] = replaced(was, { ...aboutOf(m, items), text: messageText(m, period, l), items: from, plain: !r.ok })
   void nextTick(() => { grow(); if (box.value) enterRow(box.value, () => {}) })
 }
 function stop() { clearInterval(clock); writing.value = false }
-function cancel() { turn++; stop(); if (!now.value) go(1) }
-/** Swaps the two, so neither is lost. */
-function putBack() { const t = now.value!; [t.text, t.before] = [t.before, t.text]; t.plain = false }
+function cancel() { turn++; asking?.abort(); stop(); if (!now.value) go(1); keepFocus() }
+function putBack() { failed.value = false; draft.value.texts[lang.value] = swapped(now.value!) }
+/** The button you pressed can go away or be switched off: the keyboard then goes on from the message, or the items. */
+function keepFocus() {
+  void nextTick(() => {
+    const a = document.activeElement as HTMLElement | null
+    if (!a || a === document.body || a.matches(':disabled') || !a.getClientRects().length) root.value?.querySelector<HTMLElement>(step.value === 2 ? '#pu-message-h' : '#pu-items-h')?.focus({ preventScroll: true })
+  })
+}
 const box = ref<HTMLTextAreaElement | null>(null)
 /** As tall as its text: the page scrolls, not a box in it. */
 function grow() { const b = box.value; if (b) { b.style.height = 'auto'; b.style.height = `${b.scrollHeight + 2}px` } }
 watch(() => now.value?.text, () => void nextTick(grow))
-watch(id, () => { if (writing.value) cancel(); go(1) })
+watch(id, () => { if (writing.value) cancel(); failed.value = false; go(1) })
+watch(lang, () => { failed.value = false })
 
 // ---- pictures ----
 const shotsOf = (k: string) => (kept[k] ??= { added: keepShallow([]), files: keepShallow(new Map()) })
@@ -143,14 +158,20 @@ function add() {
   }
   fileIn.value!.value = ''
 }
+function remove(s: Shot) {
+  const at = added.value.findIndex((x) => x.key === s.key)
+  if (at < 0) return // a second tap while it leaves
+  picks.value.delete(s.key); added.value.splice(at, 1); URL.revokeObjectURL(s.key)
+}
 const viewing = ref<Shot | null>(null)
 
 // ---- sending: always by you, in an app of yours ----
 const text = computed(() => now.value?.text ?? '')
 const nav = navigator as Partial<Navigator>
+const touch = matchMedia('(pointer: coarse)').matches
 const canShare = typeof nav.share === 'function'
 const canPictures = computed(() => canShare && !!shotFiles.value.length && !!nav.canShare?.({ files: shotFiles.value }))
-const mail = computed(() => mailLink(titleText(props.period, lang.value), text.value))
+const mail = computed(() => mailLink(titleText(props.period, lang.value), text.value, touch))
 const wa = computed(() => whatsappLink(text.value))
 const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
@@ -181,7 +202,8 @@ const opener = document.activeElement as HTMLElement | null
 let motion: ReturnType<typeof openOverlay> = null
 let closing = false
 const close = () => { if (!closing) { closing = true; history.back() } }
-const onPop = () => { if (!history.state?.awPrepare) emit('close') } // Back from a picture lands on this page's own entry
+const entry = `${Date.now()}.${Math.random()}` // its own: other entries can carry an older one, as after a reload
+const onPop = () => { closing = false; if (history.state?.awPrepare !== entry) emit('close') } // Back from a picture lands on this page's own entry
 const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !viewing.value) { e.stopPropagation(); close() } }
 function go(to: 1 | 2) {
   if (step.value === to) return
@@ -191,7 +213,7 @@ function go(to: 1 | 2) {
 const narrow = matchMedia('(max-width: 999px)')
 let widths: ResizeObserver | undefined
 onMounted(() => {
-  history.pushState({ ...history.state, awPrepare: true }, '')
+  history.pushState({ ...history.state, awPrepare: entry }, '')
   window.addEventListener('popstate', onPop); window.addEventListener('keydown', onKey, true)
   motion = openOverlay(root.value!, root.value!, null, narrow.matches, true)
   backBtn.value?.focus({ preventScroll: true })
@@ -201,9 +223,9 @@ onMounted(() => {
   widths.observe(scroller.value!)
 })
 onUnmounted(() => {
-  turn++; clearInterval(clock); clearTimeout(copiedTimer); widths?.disconnect(); motion?.revert()
+  turn++; asking?.abort(); clearInterval(clock); clearTimeout(copiedTimer); widths?.disconnect(); motion?.revert()
   window.removeEventListener('popstate', onPop); window.removeEventListener('keydown', onKey, true)
-  if (history.state?.awPrepare) history.back()
+  if (history.state?.awPrepare === entry) history.back()
   opener?.focus?.({ preventScroll: true })
 })
 </script>
@@ -217,13 +239,14 @@ onUnmounted(() => {
 
     <div ref="scroller" class="pu-body" :data-step="step">
       <section class="pu-items" aria-labelledby="pu-items-h" data-enter>
-        <h3 id="pu-items-h">What to tell</h3>
+        <h3 id="pu-items-h" tabindex="-1">What to tell</h3>
         <div class="pu-period"><slot /></div>
         <p v-if="error" class="err" role="alert">{{ error }} <button class="linkbtn" @click="emit('retry')">Try again</button></p>
         <template v-else-if="loading && !ready"><p class="up-none" role="status">Asking what was done in these days…</p><div v-for="n in 3" :key="n" class="up-skeleton" aria-hidden="true" /></template>
         <p v-else-if="ready && !groups.length" class="up-none">Nothing to tell in this period.</p>
-        <p v-else-if="ready" class="up-none">Merged work is ticked. Your sessions and to-dos are not, as they may be private.</p>
-        <p v-if="ready && missing.length" class="up-missing" role="alert"><span><b>{{ missing.join(', ') }}</b> could not be asked, so its work is not in this list.</span></p>
+        <p v-else-if="ready" class="up-none">Merged work is ticked. Your sessions and to-dos are not, as they may be private. Claude writes the text from the titles you tick, and sees nothing else.</p>
+        <p v-if="newer" class="todo-undo" role="status"><span>{{ newer }} new {{ newer === 1 ? 'item' : 'items' }} since this list was made.</span><button class="btn" @click="take">Show</button></p>
+        <p v-if="ready && unasked.length" class="up-missing" role="alert"><span><b>{{ unasked.join(', ') }}</b> could not be asked, so its work is not in this list.</span></p>
         <template v-for="(g, n) in groups" :key="g.key">
           <h4 v-if="g.group !== groups[n - 1]?.group">{{ HEAD[g.group] }}</h4>
           <div class="up-project">
@@ -231,7 +254,8 @@ onUnmounted(() => {
               <label class="pu-check"><input type="checkbox" :checked="onIn(g) === g.picks.length" :indeterminate.prop="onIn(g) > 0 && onIn(g) < g.picks.length" :aria-label="`All of ${g.name}`" @change="setAll(g)"></label>
               <button class="up-fold" :aria-expanded="isOpen(g)" @click="toggle(g)"><span class="up-name"><b>{{ g.name }}</b><span dir="ltr">{{ onIn(g) }} of {{ g.picks.length }}</span></span></button>
             </div>
-            <p v-if="isOut(g)" class="pu-out">Left out of every period, until you tick it. <button class="linkbtn" @click="onlyHere(g)">Only leave it out this time</button></p>
+            <p v-if="isAlways(g)" class="pu-out">Always left out, until you tick the whole project.</p>
+            <p v-else-if="isOut(g)" class="pu-out">Left out this time. <button class="linkbtn" @click="always(g)">Always leave it out</button></p>
             <ul v-if="isOpen(g)" class="pu-picks">
               <li v-for="p in g.picks" :key="p.key"><label class="pu-pick"><span class="pu-check"><input type="checkbox" :checked="isOn(p, g)" @change="set(p, g)"></span>
                 <span class="up-main"><b dir="auto">{{ p.title }}</b><span v-if="g.group !== 'done' && p.project" class="up-sub">{{ p.project }}</span></span></label></li>
@@ -241,7 +265,7 @@ onUnmounted(() => {
       </section>
 
       <section class="pu-message" aria-labelledby="pu-message-h" data-enter>
-        <h3 id="pu-message-h">Message</h3>
+        <h3 id="pu-message-h" tabindex="-1">Message</h3>
         <div class="pu-ask">
           <div class="pu-lang" role="group" aria-label="Language of the message">
             <button v-for="l in LANGS" :key="l.id" :lang="l.id" :aria-pressed="lang === l.id" :disabled="writing" @click="lang = l.id">{{ l.own }}</button>
@@ -250,7 +274,8 @@ onUnmounted(() => {
           <button class="linkbtn pu-back" @click="go(1)">Change days or items</button>
         </div>
         <p v-if="picked.length > MAX" class="up-none">That is {{ picked.length }} items. Untick some: at most {{ MAX }} fit in one message.</p>
-        <p v-else-if="stale" class="up-none" role="status">You changed the items since this was written. Write it again to use them.</p>
+        <p v-else-if="stale" class="up-none" role="status">The ticked items changed since this was written. Write it again to use them.</p>
+        <p v-if="newer" class="up-none pu-newer" role="status">{{ newer }} new {{ newer === 1 ? 'item is' : 'items are' }} not in your list yet. <button class="linkbtn" @click="take(); go(1)">See {{ newer === 1 ? 'it' : 'them' }}</button></p>
 
         <div v-if="writing" class="pu-wait">
           <p class="up-none" role="status">Claude is writing it in {{ langName }} from the titles you ticked…</p>
@@ -261,8 +286,10 @@ onUnmounted(() => {
         <p v-else-if="!now && picked.length" class="up-none pu-empty">Claude turns the titles you ticked into a short text without technical words. You can change every word and add pictures. Nothing is sent until you send it.</p>
 
         <template v-if="now">
-          <p v-if="now.plain" class="up-missing" role="alert"><span>Claude did not answer, so these are the titles as they are. Change them here, or write it again.</span></p>
-          <p v-if="now.before" class="todo-undo" role="status"><span>Your earlier text is kept.</span><button class="btn" @click="putBack">Put it back</button></p>
+          <p v-if="failed" class="up-missing" role="alert"><span>Claude did not answer, so this is still the text you had. You can write it again.</span></p>
+          <p v-else-if="now.plain" class="up-missing" role="alert"><span>Claude did not answer, so these are the titles as they are. Change them here, or write it again.</span></p>
+          <p v-if="now.skipped.length" class="up-missing" role="alert"><span>You ticked <b dir="auto">{{ now.skipped.join(', ') }}</b>, but Claude did not write about all of it. Add it here, or write it again.</span></p>
+          <p v-if="now.before.length && !writing" class="todo-undo" role="status"><span>{{ now.back ? 'This is an earlier text.' : 'Your earlier text is kept.' }}</span><button class="btn" @click="putBack">{{ !now.back ? 'Put it back' : now.before.length > 1 ? 'Show the next one' : 'Show the other one' }}</button></p>
           <p class="up-none"><template v-if="now.about.length">Written about <b class="pu-about" dir="auto">{{ now.about.join(', ') }}</b>. </template>Press the text to change any word.</p>
           <textarea ref="box" v-model="now.text" class="todo-in pu-text" :dir="now.text ? 'auto' : lang === 'ar' ? 'rtl' : 'ltr'" :disabled="writing" aria-label="The message. You can change it." @input="grow" />
 
@@ -273,6 +300,7 @@ onUnmounted(() => {
               <p v-if="bad.has(s.key)" class="pu-shot pu-gone">{{ retried.has(s.key) ? 'It still could not be loaded.' : 'This picture could not be loaded.' }}<button class="linkbtn" @click="again(s)">Try again</button></p>
               <button v-else class="pu-shot" :aria-label="`Open ${s.alt || 'the picture'} full size`" @click="viewing = s"><img :src="s.src" :alt="s.alt" loading="lazy" @error="bad.add(s.key)"></button>
               <button class="pu-choose" :aria-pressed="picks.has(s.key)" :disabled="bad.has(s.key)" @click="choose(s, $event)"><i aria-hidden="true">✓</i><span class="up-main"><b dir="auto">{{ s.alt || 'Picture' }}</b><span class="up-sub pu-of" dir="auto">{{ s.title }}</span></span></button>
+              <button v-if="s.mine" class="linkbtn pu-remove" :aria-label="`Remove ${s.alt || 'the picture'}`" @click="remove(s)">Remove</button>
             </li>
           </TransitionGroup>
           <div class="pu-more">
@@ -294,6 +322,8 @@ onUnmounted(() => {
     <footer v-if="text && !writing" :class="['pu-foot', 'pu-send', { 'pu-hide': step === 1 }]">
       <p v-if="chosen.length && !canPictures && !loadingShots" class="up-none">Email and WhatsApp open with the text only. Download the pictures and attach them yourself.</p>
       <p v-else-if="canPictures" class="up-none">Share sends the {{ shotFiles.length === 1 ? 'picture' : 'pictures' }} too. Email and WhatsApp open with the text only.</p>
+      <p v-else-if="!mail.full" class="up-none">Too long for an email link: Email opens empty and the text is copied, to paste there.</p>
+      <p v-else class="up-none">Email and WhatsApp open with this text. You choose there who gets it.</p>
       <div class="pu-ways">
         <button v-if="canShare" class="btn primary" :disabled="loadingShots" @click="share">{{ loadingShots ? 'Loading pictures…' : canPictures ? `Share with ${shotFiles.length} ${shotFiles.length === 1 ? 'picture' : 'pictures'}` : 'Share…' }}</button>
         <button :class="['btn', { primary: !canShare }]" @click="copy">{{ copied ? 'Copied ✓' : 'Copy text' }}</button>
