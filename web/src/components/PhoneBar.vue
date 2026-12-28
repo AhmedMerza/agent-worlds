@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { needsYou, runsNeedingYou, state, ui } from '../store'
 import { notifySupported, prefs } from '../notify'
 import PhoneSheet from './PhoneSheet.vue'
+import { openTodos } from '../updates'
 
 /** The phone's bottom bar: the two places, the two things you start, and everything else under More. */
 defineProps<{ tab: 'chats' | 'rooms'; captures: number }>()
@@ -30,6 +31,7 @@ const more = ref(false)
   <PhoneSheet v-if="more" v-slot="{ close }" title="More" @close="more = false">
     <h3>Work</h3>
     <div class="ph-list">
+      <button @click="close(); ui.updatesOpen = true">Updates and to-do<small>{{ openTodos(Object.values(state.todos)).length || '' }}</small></button>
       <button @click="close(); $emit('new-run')">New run<small>plan, build and review</small></button>
       <button @click="close(); ui.recentRepo = null; ui.recentOpen = true">Recent sessions</button>
       <button @click="close(); ui.jobsOpen = true">Jobs<small>running and waiting here</small></button>

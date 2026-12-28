@@ -1,5 +1,5 @@
 import { reactive, computed, ref, watch, markRaw } from 'vue'
-import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command } from './types'
+import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, Updates } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
 import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, teamRolesOf, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
@@ -30,11 +30,13 @@ export interface StoreState {
   runs: Record<string, Run>
   /** Voice captures by id. */
   captures: Record<string, Capture>
+  /** Your to-do list by id. */
+  todos: Record<string, Todo>
 }
 
 export const newState = (): StoreState => ({
   worlds: [], sessions: {}, recoverable: [], order: [], loaded: false, connected: false,
-  selectedId: null, autoSelected: false, toast: null, filter: 'all', now: Date.now(), pending: null, unmanaged: [], update: false, tmux: true, runs: {}, captures: {},
+  selectedId: null, autoSelected: false, toast: null, filter: 'all', now: Date.now(), pending: null, unmanaged: [], update: false, tmux: true, runs: {}, captures: {}, todos: {},
 })
 
 /** Applies one server message to the state. Pure aside from mutating `st`. */
@@ -67,10 +69,17 @@ export function applyMessage(st: StoreState, msg: ServerMessage): Session | null
       st.tmux = msg.tmux ?? true
       st.runs = Object.fromEntries((msg.runs ?? []).map((r) => [r.id, r]))
       st.captures = Object.fromEntries((msg.captures ?? []).map((c) => [c.id, c]))
+      st.todos = Object.fromEntries((msg.todos ?? []).map((t) => [t.id, t]))
       st.loaded = true
       break
     case 'capture':
       st.captures[msg.capture.id] = msg.capture
+      break
+    case 'todo':
+      st.todos[msg.todo.id] = msg.todo
+      break
+    case 'todo-removed':
+      delete st.todos[msg.id]
       break
     case 'capture-removed':
       delete st.captures[msg.id]
@@ -234,6 +243,11 @@ export const fileCaptureItem = (id: string, item: string) => api<{ capture: Capt
 export const retryCapture = (id: string) => api<{ capture: Capture }>('POST', `${cap(id)}/retry`)
 export const deleteCapture = (id: string) => api<unknown>('DELETE', cap(id))
 export const captureTranscript = (id: string) => api<{ transcript: string | null }>('GET', `${cap(id)}/transcript`)
+export const fetchUpdates = (from: number, to: number) => api<Updates>('GET', `/api/updates?from=${from}&to=${to}`)
+export const pictureSrc = (url: string) => `/api/updates/picture?url=${encodeURIComponent(url)}`
+export const addTodo = (t: { title: string; note?: string; repo?: string | null }) => api<{ todo: Todo }>('POST', '/api/todos', t)
+export const editTodo = (id: string, patch: { title?: string; note?: string; repo?: string | null; done?: boolean }) => api<{ todo: Todo }>('PATCH', `/api/todos/${encodeURIComponent(id)}`, patch)
+export const deleteTodo = (id: string) => api<unknown>('DELETE', `/api/todos/${encodeURIComponent(id)}`)
 export const uploadFile = (id: string, f: File) => api<{ path: string }>('POST', `${base(id)}/upload?name=${encodeURIComponent(f.name)}`, f)
 /** The same upload with its progress (fetch reports none): a phone video takes minutes on a slow link. `cancel` settles it as failed. */
 export function uploadWithProgress(id: string, f: File, onProgress: (pct: number) => void): { done: Promise<ApiResult<{ path: string }>>; cancel: () => void } {
@@ -310,7 +324,7 @@ export async function askClaude(id: string, repoName: string, command: string): 
   if (ok) showToast(`Asked ${repoName} to ${command}`)
   return ok
 }
-export interface NewTask { worldId: string; repo: string; task: string; worktree: boolean; branch?: string; permissionMode?: PermissionMode; codexUnrestricted?: boolean; agent?: string; provider?: string; model?: string }
+export interface NewTask { worldId: string; repo: string; task: string; worktree: boolean; branch?: string; permissionMode?: PermissionMode; codexUnrestricted?: boolean; agent?: string; provider?: string; model?: string; todo?: string }
 export interface AgentInfo { id: string; name: string; installed: boolean; modes: boolean; decides?: boolean; task?: boolean; models?: boolean }
 /** Agent id -> the models leads may start it on ([] for any); an agent left out is off. null: every agent, any model. */
 export type SpawnAgents = Record<string, string[]> | null
@@ -532,7 +546,7 @@ export const ui = reactive({ ...savedViews(), worldsOpen: false, setupRepo: null
   /** Phone: which view of the open session shows. */
   phoneView: 'chat' as PhoneView,
   /** Full height layout: the floating Needs you and details panel. */
-  needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false, jobsOpen: false,
+  needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false, jobsOpen: false, updatesOpen: false,
   /** The session whose Changes view is open. */
   changes: null as string | null, moveSession: null as string | null,
   /** A character being dragged to another room: where the pointer is, and the world under it. */

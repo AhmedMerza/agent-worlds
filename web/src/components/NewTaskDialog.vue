@@ -2,19 +2,21 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { state, browseFs, createSession, updateWorld, moveRepo, fetchAgents, saveDefaultAgent, startRun, showToast, fetchProviders, saveProviderKey, saveDefaultProvider, addServer, removeServer, type AgentInfo, type ProviderInfo } from '../store'
 import { baseName, modeField, withRepo, openHttp, STEP_LABEL, type ModeChoice } from '../logic'
-import type { StepKind } from '../types'
+import type { StepKind, Todo } from '../types'
 import FolderBrowser from './FolderBrowser.vue'
 import PermissionSelect from './PermissionSelect.vue'
 
 /** worldId: the world to start in ('' when there is no good guess). fixedWorld: opened from that world's own room, so it is
- *  not asked; from anywhere else (New chat, New run) the guess stays changeable. run opens it with steps already on. */
-const props = defineProps<{ worldId: string; run?: boolean; fixedWorld?: boolean }>()
-const emit = defineEmits<{ close: [] }>()
+ *  not asked; from anywhere else (New chat, New run) the guess stays changeable. run opens it with steps already on.
+ *  todo: started from the to-do list: its text and project are filled in, and the session's merge ticks it. */
+const props = defineProps<{ worldId: string; run?: boolean; fixedWorld?: boolean; todo?: Todo }>()
+/** started: false when you left without starting anything. */
+const emit = defineEmits<{ close: [started?: boolean] }>()
 const wid = ref(props.worldId)
 const world = computed(() => state.worlds.find((w) => w.id === wid.value))
-const repo = ref(world.value?.repos[0] ?? '')
+const repo = ref(props.todo?.repo && world.value?.repos.includes(props.todo.repo) ? props.todo.repo : world.value?.repos[0] ?? '')
 watch(wid, () => { repo.value = world.value?.repos[0] ?? '' })
-const task = ref('')
+const task = ref(props.todo ? [props.todo.title, props.todo.note].filter(Boolean).join('\n\n') : '')
 const mode = ref<ModeChoice>('claude')
 const codexUnrestricted = ref(true)
 /** The CLI to start; empty until the server says which ones exist (then the server's default applies). */
@@ -110,7 +112,12 @@ const branch = ref('')
 const error = ref('')
 const sending = ref(false)
 const box = ref<HTMLElement | null>(null)
-onMounted(() => box.value?.querySelector<HTMLElement>(props.worldId ? 'textarea' : 'select')?.focus())
+onMounted(() => {
+  const el = box.value?.querySelector<HTMLElement>(props.worldId ? 'textarea' : 'select')
+  // Filled in from a to-do: its first line shows, not the end of its details.
+  if (el instanceof HTMLTextAreaElement && props.todo) el.setSelectionRange(0, 0)
+  el?.focus()
+})
 
 /** A folder picked in the browser joins this world and becomes the repo to start in. */
 async function addFolder(path: string) {
@@ -148,10 +155,10 @@ async function submit() {
     if (!r.ok) { sending.value = false; error.value = r.error; return }
     p.hasKey = true; key.value = ''; replacingKey.value = false
   }
-  const err = await createSession({ worldId: wid.value, repo: repo.value, task: task.value.trim(), worktree: worktree.value && isGit.value !== false, ...(agent.value ? { agent: agent.value } : {}), ...(p ? { provider: p.id, ...(model.value.trim() ? { model: model.value.trim() } : {}) } : {}), ...(chosen.value?.modes === false ? {} : modeField(mode.value)), ...(agent.value === 'codex' ? { codexUnrestricted: codexUnrestricted.value } : {}), ...(isGit.value !== false && branch.value.trim() ? { branch: branch.value.trim() } : {}) })
+  const err = await createSession({ worldId: wid.value, repo: repo.value, task: task.value.trim(), worktree: worktree.value && isGit.value !== false, ...(agent.value ? { agent: agent.value } : {}), ...(p ? { provider: p.id, ...(model.value.trim() ? { model: model.value.trim() } : {}) } : {}), ...(chosen.value?.modes === false ? {} : modeField(mode.value)), ...(agent.value === 'codex' ? { codexUnrestricted: codexUnrestricted.value } : {}), ...(isGit.value !== false && branch.value.trim() ? { branch: branch.value.trim() } : {}), ...(props.todo ? { todo: props.todo.id } : {}) })
   sending.value = false
   if (err) error.value = err
-  else emit('close')
+  else emit('close', true)
 }
 </script>
 
@@ -177,10 +184,11 @@ async function submit() {
         </label>
         <button type="button" class="btn" @click="browsing = true">Another folder…</button>
       </div>
+      <p v-if="todo && !(todo.repo && state.worlds.some((w) => w.repos.includes(todo!.repo!)))" class="why">{{ todo.repo ? "This to-do's project is in no world now." : 'This to-do has no project.' }} Check the folder before you start.</p>
       <label>{{ asRun ? 'Task' : 'Task (optional)' }}
         <textarea v-model="task" :placeholder="asRun ? 'What the run should get done' : chosen?.task === false ? 'Names the session and its branch' : 'Leave empty to start a blank session'" />
       </label>
-      <label class="row"><input v-model="asRun" type="checkbox"> Run it through steps, each on its own agent</label>
+      <label v-if="!todo" class="row"><input v-model="asRun" type="checkbox"> Run it through steps, each on its own agent</label>
       <fieldset v-if="asRun" class="run-steps">
         <legend class="why">One session per step, all in the same folder. Each step starts on its own when the one before finishes, except after a step marked “Pause after”: then it waits for you.</legend>
         <div v-for="(st, i) in steps" :key="i" class="run-step">

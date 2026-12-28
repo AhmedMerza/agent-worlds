@@ -63,6 +63,8 @@ type Pending = {
 export type Session = {
   id: string; agent: AgentId; worldId: string | null; repo: string; repoName: string; cwd: string;
   branch: string | null; worktree: boolean; tmux: { session: string | null; pane: string } | null;
+  /** The branch it last committed to in another checkout of its repo. A stray edit there does not make that branch its work. */
+  workBranch?: string | null;
   /** Set when the server runs this session itself (no tmux): the name of its pty. */
   direct: string | null;
   /** Your name for it, shown on its name tag. */
@@ -613,10 +615,11 @@ export class Store {
         if (typeof p.tool_use_id === 'string') s.testing.delete(p.tool_use_id);
         if (ev === 'PostToolUse' && tool === 'Bash') this.refreshBranch(s);
         const wd = ev === 'PostToolUse' ? workDirOf(tool, input) : null;
-        if (wd && wd !== s.workDir) {
+        // A commit reads it again: the folder may be on another branch by now.
+        if (wd && (wd !== s.workDir || tool === 'Bash')) {
           s.workDir = wd;
           // Only a git repo moves the review; a stray edit to a dotfile must not blank it.
-          this.deps.repoInfo(wd).then((i) => { if (s.workDir === wd && 'head' in i) { const top = i.top ?? wd; s.reviewTop = top === s.top ? null : top; } }).catch(() => {});
+          this.deps.repoInfo(wd).then((i) => { if (s.workDir === wd && 'head' in i) { const top = i.top ?? wd; s.reviewTop = top === s.top ? null : top; if (tool === 'Bash' && top !== s.top && i.repo === s.repo && i.branch && i.branch !== s.workBranch && this.sessions.has(s.id)) { s.workBranch = i.branch; this.push(s); } } }).catch(() => {});
         }
         if (tool === 'Bash' && typeof input.command === 'string' && TEST_RE.test(input.command)) {
           const r = (p.tool_response ?? {}) as Record<string, unknown>;

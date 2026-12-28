@@ -173,3 +173,21 @@ test('workDirOf: edited files and cd/-C git commits; nothing else', async () => 
   assert.equal(workDirOf('Bash', { command: 'cd /w/other && ls' }), null, 'looking is not working there');
   assert.equal(workDirOf('Read', { file_path: '/w/other/a.ts' }), null);
 });
+
+test('workBranch: a commit in another checkout of the repo counts as its work, a stray edit there does not', async () => {
+  const main = gitRepo(), wt = join(tmp(), 'wt'), own = join(tmp(), 'own'), elsewhere = gitRepo();
+  git(main, 'checkout', '-q', '-b', 'feat/old');
+  git(main, 'worktree', 'add', '-q', '-b', 'aw/new', wt); git(main, 'worktree', 'add', '-q', '-b', 'fix/own', own);
+  let read = 0;
+  const { store, s } = setup({ repoInfo: async (d: string) => { const i = await repoInfo(d); read++; return i; } });
+  await store.handle({ ...ev.prompt, cwd: wt }, null);
+  const did = async (tool_name: string, tool_input: Record<string, unknown>) => {
+    const n = read;
+    await store.handle({ ...ev.prompt, cwd: wt, hook_event_name: 'PostToolUse', tool_name, tool_input, tool_response: {} }, null);
+    await waitFor(() => read > n); await new Promise((r) => setTimeout(r, 5));
+    return s().workBranch;
+  };
+  assert.equal(await did('Edit', { file_path: join(main, 'note.txt') }), undefined);
+  assert.equal(await did('Bash', { command: `git -C ${elsewhere} commit -m x` }), undefined, 'another repo');
+  assert.equal(await did('Bash', { command: `cd ${own} && git commit -m x` }), 'fix/own');
+});

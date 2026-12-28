@@ -257,6 +257,23 @@ Code and Codex conversations; other agents open in their terminal.
 
 <img src="docs/media/phone.png" alt="Needs you on a phone: each request with Allow once and Deny, above the bottom bar" width="280">
 
+### Updates and to-dos
+
+**Updates** (at the top; under **More** on a phone) shows one period at a time: today, yesterday, this week (it
+starts on Sunday), last week, or dates you pick, at most a year.
+
+- **Done**: your merged pull and merge requests, by project, busiest first. Pictures in their descriptions open
+  full size. To-dos you ticked are here too, and "Also worked on" lists sessions that worked without a merge.
+- **Now**: requests waiting for you, and the sessions working at this moment.
+- **To-do**: things to do or check. **Start session** opens a new session filled in with it. When that session's branch
+  is merged, the to-do ticks itself within about five minutes.
+  Started without a worktree, the branch the folder was already on does not count: tick that one yourself.
+
+Merges come from `gh` and `glab`, for the sites your worlds' repos are on, so both need to be signed in (`gh auth
+login`, `glab auth login`). Only work merged under your own account shows. The to-dos are in `todos.json` and the
+hours sessions worked in `work.json`, both in the config folder; what is older than a year is removed. A file that
+cannot be read is kept beside it as `….bad-<time>`, never written over.
+
 ### Jobs on this computer
 
 **Jobs** (in the header, or under **More** on a phone) shows what runs on this computer now and what waits:

@@ -317,12 +317,48 @@ const commands = [
   { name: '/claude-md-management:revise-claude-md-with-learnings-from-this-session', description: 'Update CLAUDE.md with learnings from this session', from: 'plugin' },
   ...Array.from({ length: 60 }, (_, i) => ({ name: `/skill-${i + 1}`, description: `Demo skill number ${i + 1}`, from: 'yours' })),
 ]
+// ---- Updates and to-dos: made-up merges with long, Arabic and unbroken titles, and phone-sized pictures ----
+const shot = (w, h, text, bg) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${bg}"/>${Array.from({ length: Math.floor(h / 150) }, (_, i) => `<rect x="40" y="${60 + i * 150}" width="${w - 80}" height="120" rx="18" fill="#ffffff22"/><text x="70" y="${130 + i * 150}" font-size="38" font-family="sans-serif" fill="#fff">${text} · row ${i + 1}</text>`).join('')}</svg>`
+const pictures = { before: shot(1080, 2400, 'Before', '#5b3a3a'), after: shot(1080, 2400, 'After', '#2f5a45'), wide: shot(1440, 900, 'Wide screen', '#33456b') }
+const mrTitles = ['feat(orders): say in the list which part of an order is late', 'fix(labels): print the return address on the second page of a long label', 'feat(search): البحث في الطلبات بالاسم العربي أو الإنجليزي مع عرض اسم العميل عبدالرحمن بن عبدالعزيز كاملا', 'Prepare the first release as a draft', 'chore: bump deps', 'fix: SKU-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA no longer breaks the row']
+const BOOT = now()
+const mrs = (n, project, start, back = 0) => Array.from({ length: n }, (_, i) => ({ url: `https://git.example.com/${project}/-/merge_requests/${start + i}`, project: `git.example.com/${project}`, number: start + i, title: mrTitles[i % mrTitles.length], branch: `b${i}`, mergedAt: BOOT - back - (i < 6 ? i * 7 * MIN : i * 170 * MIN), pictures: i % 3 === 0 ? [{ alt: 'before', url: 'before' }, { alt: 'after', url: 'after' }, { alt: 'on a wide screen', url: 'wide' }, { alt: 'gone', url: 'gone' }] : [] }))
+const todos = new Map([
+  { id: 't1', title: 'Check that last night\'s backup finished', note: '', repo: null },
+  { id: 't2', title: 'راجع فاتورة الموردين قبل نهاية الأسبوع وتأكد من المبالغ', note: 'الفاتورة في البريد', repo: '/work/repo-a' },
+  { id: 't3', title: 'Ask why the orders page takes four seconds to open on the big account, and find out whether the search index or the list of late orders is the slow part', note: 'https://example.com/a/very/long/link/that/does/not/break/anywhere/at/all/0123456789012345678901234567890', repo: '/work/repo-e' },
+  { id: 't4', title: 'Add the export button', note: '', repo: '/work/repo-b', start: { at: now() - 40 * MIN, terminal: 'aw-repo-b', sessionId: 'repo-b', branches: ['feat/export'] } },
+  { id: 't5', title: 'Old one, ticked', note: '', repo: '/work/repo-a', doneAt: now() - MIN },
+].map((t, i) => [t.id, { createdAt: now() - i * MIN, doneAt: null, ...t }]))
 const readBody = (req) => new Promise((res) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => { try { res(JSON.parse(d || '{}')) } catch { res({}) } }) })
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)) }
   if (req.method === 'GET' && url.pathname === '/api/state') return json(200, { worlds, sessions: [...sessions.values()], recoverable, unmanaged })
+  if (req.method === 'GET' && url.pathname === '/api/updates') {
+    const from = Number(url.searchParams.get('from')), to = Number(url.searchParams.get('to')), hour = Math.floor(now() / 36e5)
+    const all = [...mrs(61, 'shop/orders-api', 100), ...mrs(24, 'shop/a-project-with-a-rather-long-name-for-a-phone', 300, 26 * 60 * MIN), ...mrs(3, 'me/tools', 10)]
+    // MOCK_SITE_DOWN: one site can't be asked, so its work is missing in every period.
+    const down = process.env.MOCK_SITE_DOWN
+    const r = { changes: process.env.MOCK_EMPTY || down ? [] : all.filter((c) => c.mergedAt >= from && c.mergedAt < to), errors: down ? [{ host: 'git.example.com', error: 'HTTP 401: sign in again with glab auth login' }] : [],
+      work: [{ id: 'w1', repo: '/work/repo-c', title: 'look into the slow start', branches: [], hours: [hour, hour - 24] }].filter((w) => w.hours.some((h) => h * 36e5 < to && (h + 1) * 36e5 > from)) }
+    return void setTimeout(() => json(200, r), Number(process.env.MOCK_SLOW || 900))
+  }
+  if (req.method === 'GET' && url.pathname === '/api/updates/picture') {
+    const p = pictures[url.searchParams.get('url')]
+    if (!p) return json(404, { error: 'that picture could not be loaded' })
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(p)
+  }
+  const todoId = url.pathname.match(/^\/api\/todos(?:\/([\w-]+))?$/)
+  if (todoId) {
+    const b = await readBody(req)
+    if (req.method === 'DELETE') { todos.delete(todoId[1]); broadcast({ type: 'todo-removed', id: todoId[1] }); return json(200, { ok: true }) }
+    const { done, ...rest } = b
+    const t = { ...(todos.get(todoId[1]) ?? { id: `t${now()}`, note: '', repo: null, createdAt: now(), doneAt: null }), ...rest, ...(done === undefined ? {} : { doneAt: done ? now() : null }) }
+    todos.set(t.id, t); broadcast({ type: 'todo', todo: t })
+    return json(200, { todo: t })
+  }
   if (req.method === 'GET' && url.pathname === '/api/claude-defaults') return json(200, { permissionMode: 'acceptEdits' })
   if (req.method === 'GET' && url.pathname === '/api/agents') return json(200, { agents: [{ id: 'claude', name: 'Claude Code', installed: true, modes: true, models: true }, { id: 'codex', name: 'Codex', installed: true, modes: false, decides: false, task: true, models: true }, { id: 'qwen', name: 'Qwen Code', installed: true, modes: false, decides: false, task: true }, { id: 'kimi', name: 'Kimi Code', installed: true, modes: false, decides: false, task: true, models: true }, { id: 'gemini', name: 'Gemini CLI', installed: true, modes: false, decides: true, task: true }, { id: 'agy', name: 'Antigravity CLI', installed: true, modes: false, decides: false, task: true }], default: 'claude' })
   if (req.method === 'GET' && url.pathname === '/api/providers') return json(200, { providers: [{ id: 'openrouter', name: 'OpenRouter', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/keys', hasKey: false }, { id: 'gemini', name: 'Gemini API', model: 'gemini-2.5-flash', keyUrl: 'https://aistudio.google.com/apikey', hasKey: true }, { id: 'anthropic', name: 'Anthropic', model: 'claude-sonnet-5-5', keyUrl: 'https://console.anthropic.com/settings/keys', hasKey: false }, ...servers], default: defaultProvider })
@@ -446,6 +482,7 @@ const server = http.createServer(async (req, res) => {
     const s = mkSession(id, b.worldId, { state: 'starting', now: 'Starting', repoName: path.basename(b.repo), repo: b.repo, task: b.task, agent: b.agent, via: b.provider ? `${b.provider} · ${b.model || 'default model'}` : null, worktree: !!b.worktree, branch: b.branch || (b.worktree ? 'feat/new' : 'main') })
     const sid = `starting:${s.tmux.session}`
     sessions.set(sid, { ...s, id: sid }); upsert(sessions.get(sid))
+    if (todos.has(b.todo)) { const t = { ...todos.get(b.todo), start: { at: now(), terminal: s.tmux.session, sessionId: id, branches: [] } }; todos.set(t.id, t); broadcast({ type: 'todo', todo: t }) }
     setTimeout(() => { sessions.delete(sid); broadcast({ type: 'session-removed', id: sid }); sessions.set(id, { ...s, state: 'working', now: 'Working' }); upsert(sessions.get(id)) }, 2500)
     return json(201, { id, tmuxSession: s.tmux.session })
   }
@@ -578,7 +615,7 @@ server.on('upgrade', (req, socket) => {
     socket.on('close', () => wsClients.delete(socket))
     socket.on('error', () => wsClients.delete(socket))
     onFrames(socket, () => {})
-    socket.write(frame(JSON.stringify({ type: 'snapshot', worlds, sessions: [...sessions.values()], recoverable, unmanaged, runs: [...runs.values()] })))
+    socket.write(frame(JSON.stringify({ type: 'snapshot', worlds, sessions: [...sessions.values()], recoverable, unmanaged, runs: [...runs.values()], todos: process.env.MOCK_EMPTY ? [] : [...todos.values()] })))
     return
   }
   // /pty: demo terminal with each agent's native-looking prompt; MOCK_ECHO=1 for a plain echo.

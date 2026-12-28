@@ -105,8 +105,22 @@ export interface Capture {
   items: CaptureItem[]
 }
 
+/** Your to-do list (server/src/updates.ts). `start`: the session started from it; its merge ticks the to-do (`doneBy`). */
+export interface Todo {
+  id: string; title: string; note: string; repo: string | null; createdAt: number; doneAt: number | null; doneBy?: string
+  start?: { at: number; terminal: string; sessionId: string | null; branches: string[] }
+}
+/** A merged pull request; project is `host/group/name`. */
+export interface Change { url: string; project: string; number: number; title: string; branch: string; mergedAt: number; pictures: { alt: string; url: string }[] }
+/** A session's work that no merge tells about: the hours (since 1970) it worked in. */
+export interface Work { id: string; repo: string; title: string; branches: string[]; hours: number[] }
+/** GET /api/updates. errors: the sites that could not be asked. */
+export interface Updates { changes: Change[]; errors: { host: string; error: string }[]; work: Work[] }
+
 export type ServerMessage =
-  | { type: 'snapshot'; worlds: World[]; sessions: Session[]; recoverable?: RecoverableSession[]; unmanaged?: Unmanaged[]; update?: boolean; tmux?: boolean; runs?: Run[]; captures?: Capture[] }
+  | { type: 'snapshot'; worlds: World[]; sessions: Session[]; recoverable?: RecoverableSession[]; unmanaged?: Unmanaged[]; update?: boolean; tmux?: boolean; runs?: Run[]; captures?: Capture[]; todos?: Todo[] }
+  | { type: 'todo'; todo: Todo }
+  | { type: 'todo-removed'; id: string }
   | { type: 'capture'; capture: Capture }
   | { type: 'capture-removed'; id: string }
   | { type: 'run'; run: Run }

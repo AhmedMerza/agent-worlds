@@ -37,7 +37,7 @@ const noTerminal = computed(() => !!s.value && !s.value.tmux && !s.value.direct)
 const holdsInput = computed(() => noTerminal.value || (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
 /** Agents whose commands "/" lists here. */
 const canList = computed(() => ['claude', 'codex'].includes(s.value?.agent ?? 'claude'))
-const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (canList.value ? 'Message, or / for commands' : 'Message')
+const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (canList.value ? 'Message or /command' : 'Message')
   : card.value && !cardLive(card.value) ? 'Answer its request in its terminal first' : 'Answer its request above first')
 
 /** The photo open large. Kept here, not in its message: that one is redrawn when the agent reads it. */
