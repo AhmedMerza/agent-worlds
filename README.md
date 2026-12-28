@@ -208,7 +208,7 @@ exact commit. A toast says whether it was deleted or why it was kept. The remote
 touched. `/exit`, a restart or a crash deletes nothing, nor does ending a session while another one,
 a live run or a conversation still offered for Resume uses the folder.
 
-**Every hour**, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
+**Every hour**, and first five minutes after a start, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
 exact HEAD at least three days ago, with their commits pushed. A source branch deleted by the forge
 after merge is fine; an unreachable forge or remote is not. It asks about each idle checkout once a day.
 Its own checkouts also go without a merge once nothing was committed or switched in them for three days,
@@ -265,12 +265,25 @@ starts on Sunday), last week, or dates you pick, at most a year.
 - **Done**: your merged pull and merge requests, by project, busiest first. Pictures in their descriptions open
   full size. To-dos you ticked are here too, and "Also worked on" lists sessions that worked without a merge.
 - **Now**: requests waiting for you, and the sessions working at this moment.
-- **To-do**: things to do or check. **Start** opens a new session filled in with it. When that session's branch
+- **To-do**: things to do or check. **Start session** opens a new session filled in with it. When that session's branch
   is merged, the to-do ticks itself within about five minutes.
 
 Merges come from `gh` and `glab`, for the sites your worlds' repos are on, so both need to be signed in (`gh auth
 login`, `glab auth login`). Only work merged under your own account shows. The to-dos are in `todos.json` and the
 hours sessions worked in `work.json`, both in the config folder; what is older than a year is removed.
+
+### Jobs on this computer
+
+**Jobs** (in the header, or under **More** on a phone) shows what runs on this computer now and what waits:
+how long each job has run, the session that started it (press its name to open it), how many run at once and
+how busy the computer is. Press a card to see only that kind. The page stops nothing itself: **Copy a request to stop it** on a stuck job gives you the words to send to any session.
+
+- **Tests and builds** come from a shared `heavy` queue, read from its lock folder (`$HEAVY_DIR`, default
+  `/tmp/heavy-slots`). While that folder holds a `PAUSE` file, the page says new jobs are paused and since when.
+  Without the folder this part is left out. Linux only.
+- **GitLab CI** jobs are the ones GitLab Runner runs in Podman or Docker containers here, with their time limit.
+- **Looks stuck** marks a queue job that used next to no CPU for ten minutes. A job that waits on another machine
+  or on a database in a container can look the same, so check before you stop it.
 
 ### Connect a phone or computer
 

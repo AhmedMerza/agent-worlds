@@ -21,6 +21,22 @@ let worlds = process.env.MOCK_EMPTY ? [] : [
   { id: 'mobile', name: 'Mobile', color: '#e07aa8', repos: ['/work/repo-e', '/work/repo-f', '/work/repo-g'] },
   { id: 'tools', name: 'Tools', color: '#9c88df', repos: ['/work/repo-h', '/work/repo-j'] },
 ]
+/** Jobs page. MOCK_JOBS=none: a computer without a queue or containers; =calm: nothing waits. */
+function mockJobs() {
+  const base = { at: now(), load: 92.4, cpus: 80 }
+  if (process.env.MOCK_JOBS === 'none') return { ...base, load: 3, queue: null, ci: null }
+  const job = (id, lane, state, min, command, over = {}) => ({ id, lane, state, command, folder: '/work/repo-a-worktrees/feat-filter', pane: '%1', since: now() - min * MIN, quietSince: null, ...over })
+  const jobs = [
+    job('1', 'test', 'running', 710, 'flutter test --no-pub --update-goldens test/checkout_layout_test.dart', { pane: null, quietSince: now() - 709 * MIN }),
+    job('2', 'test', 'running', 12, 'php artisan test tests/Feature/Admin/InvoiceTest.php'),
+    job('3', 'test', 'running', 0, 'npm test -- src/foo.spec.ts', { folder: null }),
+    job('4', 'batch', 'running', 26, 'bash scripts/test-database.sh --colors=never tests/Feature/ImportOldOrdersTest.php tests/Feature/ImportTwiceTest.php tests/Feature/AVeryLongTestClassNameWithoutAnySpacesThatStillHasToFitOnASmallPhoneTest.php', { folder: '/work/aw-one-task-worker-with-a-really-long-folder-name-for-the-shop-7ddc' }),
+    ...Array.from({ length: 23 }, (_, i) => job(`w${i}`, i % 3 ? 'test' : 'batch', 'waiting', 37 - i, i % 3 ? `php artisan test tests/Feature/Module${i}Test.php` : `scripts/build-app.sh --module ${i}`)),
+  ].filter((j) => process.env.MOCK_JOBS !== 'calm' || j.id === '2')
+  const lane = (l, cap) => ({ lane: l, cap, used: jobs.filter((j) => j.lane === l && j.state === 'running').length, waiting: jobs.filter((j) => j.lane === l && j.state === 'waiting').length })
+  const ci = Array.from({ length: 7 }, (_, i) => ({ id: String(119173 + i), project: i ? 'shop/back-office' : 'a-group/with-a-long-subgroup-name/and-a-project-with-a-long-name', ref: i % 2 ? 'master' : 'refs/merge-requests/1123/head', url: 'https://gitlab.example.com/shop/back-office/-/jobs/1', since: now() - (35 - i * 5) * MIN, limitMs: i === 6 ? null : 40 * MIN }))
+  return { ...base, load: process.env.MOCK_JOBS === 'calm' ? 12 : base.load, queue: { pausedSince: process.env.MOCK_JOBS === 'calm' ? null : now() - 28 * MIN, lanes: [lane('test', 8), lane('batch', 3)], jobs }, ci: process.env.MOCK_JOBS === 'calm' ? [] : ci }
+}
 const mkSession = (id, worldId, over) => ({
   id, worldId, repo: `/work/${id}`, repoName: id, cwd: `/work/${id}`, branch: 'main', worktree: false,
   tmux: { session: `aw-${id}`, pane: '%1' }, state: 'working', waitingSince: null, task: `Task for ${id}`,
@@ -437,6 +453,7 @@ const server = http.createServer(async (req, res) => {
     ] })
   }
   // Phone: one made-up LAN address, no Tailscale; the QR link points nowhere real.
+  if (req.method === 'GET' && url.pathname === '/api/jobs') return json(200, mockJobs())
   if (req.method === 'GET' && url.pathname === '/api/phone') return json(200, { port: PORT, addresses: [{ address: '192.168.1.20', kind: 'lan', iface: 'wlan0', allowed: phoneAllowed }], passwordSet: false, tunnel: null, funnel: { url: null } })
   if (req.method === 'POST' && url.pathname === '/api/phone/allow') { phoneAllowed = (await readBody(req)).allow === true; return json(200, { ok: true }) }
   if (req.method === 'POST' && url.pathname === '/api/phone/pair') return phoneAllowed ? json(200, { url: `http://192.168.1.20:${PORT}/pair/demo-${Date.now().toString(36)}`, expiresAt: Date.now() + 300_000 }) : json(400, { error: 'phones are not allowed on that address' })

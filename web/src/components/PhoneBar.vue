@@ -34,6 +34,7 @@ const more = ref(false)
       <button @click="close(); ui.updatesOpen = true">Updates and to-do<small>{{ openTodos(Object.values(state.todos)).length || '' }}</small></button>
       <button @click="close(); $emit('new-run')">New run<small>plan, build and review</small></button>
       <button @click="close(); ui.recentRepo = null; ui.recentOpen = true">Recent sessions</button>
+      <button @click="close(); ui.jobsOpen = true">Jobs<small>running and waiting here</small></button>
       <button @click="close(); ui.worldsOpen = true">Manage worlds<small>{{ state.worlds.length }}</small></button>
     </div>
     <h3>Devices</h3>

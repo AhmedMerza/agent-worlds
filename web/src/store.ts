@@ -1,5 +1,5 @@
 import { reactive, computed, ref, watch, markRaw } from 'vue'
-import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, Updates } from './types'
+import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, Updates } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
 import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, teamRolesOf, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
@@ -302,6 +302,7 @@ export const sessionChanges = (id: string) => api<Changes>('GET', `${base(id)}/c
 export const sessionFileDiff = (id: string, path: string) => api<{ path: string; diff: string }>('GET', `${base(id)}/diff?path=${encodeURIComponent(path)}`)
 export const setViewed = (id: string, path: string, viewed: boolean) => post(`${base(id)}/viewed`, { path, viewed })
 export const sessionConversation = (id: string) => api<{ turns: Turn[] }>('GET', `${base(id)}/history`)
+export const jobsInfo = () => api<JobsInfo>('GET', '/api/jobs')
 export const devicesInfo = () => api<DevicesInfo>('GET', '/api/devices')
 export const signOutDevice = (device: string) => api<unknown>('POST', '/api/devices/sign-out', { device })
 export const signOutOthers = () => api<{ signedOut: number }>('POST', '/api/devices/sign-out-others', {})
@@ -545,7 +546,7 @@ export const ui = reactive({ ...savedViews(), worldsOpen: false, setupRepo: null
   /** Phone: which view of the open session shows. */
   phoneView: 'chat' as PhoneView,
   /** Full height layout: the floating Needs you and details panel. */
-  needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false, updatesOpen: false,
+  needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false, jobsOpen: false, updatesOpen: false,
   /** The session whose Changes view is open. */
   changes: null as string | null, moveSession: null as string | null,
   /** A character being dragged to another room: where the pointer is, and the world under it. */

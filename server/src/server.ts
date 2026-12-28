@@ -1,4 +1,5 @@
 import { WorktreeCleanup } from './worktree-cleanup.ts';
+import { Jobs } from './jobs.ts';
 import type { ForgeLookup } from './forge.ts';
 import { type SetupJob, type SetupStatus } from './worktree-setup.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -59,7 +60,11 @@ const TYPES: Record<string, string> = {
 const PUBLIC_RE = /^\/(manifest\.webmanifest|icon-[\w-]+\.png|apple-touch-icon\.png)$/;
 
 type Opts = {
+  /** What runs on this machine (the Jobs page); tests stub it. */
+  jobs?: Jobs;
   cleanupForge?: ForgeLookup;
+  /** Wait before the first worktree cleanup; tests shorten it. */
+  cleanupFirstMs?: number;
   holdMs?: number; deps?: Partial<ConstructorParameters<typeof Store>[1]>; webDist?: string; spawnPty?: typeof spawnTmuxPty;
   home?: string; summarise?: Summarise; procRoot?: string; homes?: AgentHomes; tmuxPrefix?: string; resolveRepo?: ConstructorParameters<typeof Worlds>[2]; createSession?: typeof sys.createSession;
   installed?: (bin: string) => boolean;
@@ -438,6 +443,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     onChange: (capture) => broadcast({ type: 'capture', capture }),
     onRemove: (id) => broadcast({ type: 'capture-removed', id }),
   });
+  const jobs = opts.jobs ?? new Jobs({ procRoot: opts.procRoot });
   const cleanup = new WorktreeCleanup({ home, repos: allRepos, disposable: () => cfg.disposableFiles ?? [], procRoot: opts.procRoot, forge: opts.cleanupForge,
     liveDirs: () => [...store.sessions.values()].map((s) => s.cwd)
       .concat([...runs.values()].filter((r) => ['running', 'waiting'].includes(r.status)).flatMap((r) => r.dir ? [r.dir] : [])),
@@ -1075,6 +1081,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (url.pathname === '/api/phone' && method === 'GET') {
       await refreshFunnel();
       return send(res, 200, { funnel: { installed: !!funnel.name || !!(opts.tailscale !== undefined ? opts.tailscale : findTailscale()), name: funnel.name, url: funnel.url(), enableUrl: funnel.enableUrl }, port: port(), addresses: addresses().map((a) => ({ ...a, allowed: cfg.listen.includes(a.address) })), firewall: await (opts.detectFirewall ?? detectFirewall)(), lanReached: access.entries.some((e) => e.route === 'network'), passwordSet: password.isSet(), cloudflared: !!cloudflared(), canInstall: !!opts.installCloudflared || !!cloudflaredAsset(), tunnel: tunnel.url });
+    }
+    if (url.pathname === '/api/jobs' && method === 'GET') {
+      try { return send(res, 200, await jobs.info()); }
+      catch (e) { console.error('[agent-worlds] job list failed', e); return send(res, 503, { error: 'Could not read the jobs on this computer.' }); }
     }
     if (url.pathname === '/api/devices' && method === 'GET') {
       const adb = phones.adb();
@@ -2086,12 +2096,18 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   let scanner: NodeJS.Timeout | null = null;
   let heartbeat: NodeJS.Timeout | null = null;
   let cleanupTimer: NodeJS.Timeout | null = null;
+  let jobsTimer: NodeJS.Timeout | null = null;
   let cleaning = false;
   const cleanupNow = async () => {
     if (cleaning || closing) return;
     cleaning = true;
     try {
-      for (const r of await cleanup.sweep()) if (r.removed || r.reason) console.warn(`[agent-worlds] worktree cleanup ${r.removed ? 'removed' : 'kept'}`, r.dir, r.reason ?? '');
+      let removed = 0, kept = 0;
+      await cleanup.sweep((r) => {
+        if (r.removed) removed++; else kept++;
+        console.warn(`[agent-worlds] worktree cleanup ${r.removed ? 'removed' : 'kept'}`, r.dir, r.reason ?? '');
+      });
+      console.warn(`[agent-worlds] worktree cleanup finished: ${removed} removed, ${kept} kept`);
     } catch (e) { console.error('[agent-worlds] worktree cleanup failed', e); }
     finally { cleaning = false; }
   };
@@ -2099,10 +2115,17 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     cleanup, server: servers[0], servers, store, insights: insights!, scan, deliverMail, sweep: sweepNow,
     async listen(): Promise<void> {
       await cleanup.reconcile();
-      cleanupTimer = setInterval(() => { void cleanupNow(); }, 3600_000);
-      cleanupTimer.unref();
+      // Soon after a start, then hourly: every update restarts the server, and a full hour's wait each time meant it never ran.
+      const cleanupIn = (ms: number) => {
+        cleanupTimer = setTimeout(() => { void cleanupNow().then(() => { if (!closing) cleanupIn(3600_000); }); }, ms);
+        cleanupTimer.unref();
+      };
+      cleanupIn(opts.cleanupFirstMs ?? 5 * 60_000);
+      jobsTimer = setInterval(() => { void jobs.watch().catch(() => {}); }, 60_000);
+      jobsTimer.unref();
       sweeper = setInterval(sweepNow, 15_000);
       todoTimer = setInterval(() => { void tickTodos().catch(() => {}); }, 5 * 60_000);
+      todoTimer.unref();
       sweeper.unref();
       interrupts = setInterval(() => { void refreshSetups(); void store.checkInterrupts(); void store.checkCodexPrompts(sys.capturePane); store.checkBusy(); void deliverMail(); }, 2_000);
       interrupts.unref();
@@ -2126,10 +2149,11 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       closing = true;
       if (sweeper) clearInterval(sweeper);
       if (todoTimer) clearInterval(todoTimer);
+      if (jobsTimer) clearInterval(jobsTimer);
       if (interrupts) clearInterval(interrupts);
       if (scanner) clearInterval(scanner);
       if (heartbeat) clearInterval(heartbeat);
-      if (cleanupTimer) clearInterval(cleanupTimer);
+      if (cleanupTimer) clearTimeout(cleanupTimer);
       tunnel.stop();
       stopWatch?.();
       direct.killAll();

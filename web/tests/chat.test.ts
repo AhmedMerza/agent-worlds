@@ -94,6 +94,12 @@ describe('actedLine', () => {
     expect(actedLine({ kind: 'question', requestId: 'q', questions: [] }, { answers: { Parent: 'Under Restaurants' } })).toBe('You answered: Under Restaurants')
     expect(actedLine({ kind: 'done', summary: null }, 'ack')).toBe('You marked it reviewed')
   })
+  it('keeps a long script to one short line', () => {
+    const script = { ...perm, target: { type: 'command' as const, value: `cd /work;\n${'git status; '.repeat(200)}` } }
+    const line = actedLine(script, 'allow')
+    expect(line).toMatch(/^You allowed once: cd \/work; git status;.*…$/); expect(line.length).toBeLessThan(110)
+    expect(actedLine({ kind: 'question', requestId: 'q', questions: [] }, { answers: { Why: 'x'.repeat(900) } }).length).toBeLessThan(110)
+  })
 })
 
 describe('nextChat', () => {
