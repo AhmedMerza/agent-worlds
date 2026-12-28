@@ -20,6 +20,7 @@ export const CLEANUP_DELAY = 3 * 24 * 3600_000;
 const IN_USE = 'In use by a session, run or process';
 export type WorktreeRecord = { session: string; repo: string; dir: string; branch: string; baseSha: string; createdAt: number; removedAt?: number };
 export type WorktreeRow = { repo: string; dir: string; branch: string | null; head: string; owned: boolean; bytes: number | null; ageMs: number; live: boolean | null; reason: string | null; url?: string };
+export type SweepResult = { dir: string; removed: boolean; reason: string | null };
 export type CleanupOptions = { home: string; /** Globs of ignored files the user said may go. */ disposable?: () => string[]; repos: () => string[]; liveDirs: () => string[]; /** Folders of conversations still offered for Resume: ending another session there keeps them. */ resumableDirs?: () => string[]; procRoot?: string; forge?: ForgeLookup; now?: () => number; onRemoved?: (dir: string) => void; step?: (step: 'beforeQuarantine' | 'afterQuarantine' | 'beforeBranchDelete' | 'afterRollbackRename' | 'afterBranchDelete', dir: string) => void | Promise<void> };
 
 type CleanupJournal = {
@@ -561,7 +562,8 @@ export class WorktreeCleanup {
       }
     });
   }
-  async sweep() {
+  /** `onResult` hears about each checkout as it is settled: a restart halfway must not lose what was already done. */
+  async sweep(onResult?: (r: SweepResult) => void): Promise<SweepResult[]> {
     // Inventory is read-only. Automatic removal considers owned checkouts only, with fresh guards each time.
     const rows = await this.serial(async () => {
       const recovering = await this.journals();
@@ -569,7 +571,7 @@ export class WorktreeCleanup {
       const pending = await this.journals();
       return (await this.candidates()).filter((r) => ![...recovering, ...pending].some((j) => j.repo === r.repo && (j.dir === r.dir || j.quarantine === r.dir || j.branch === r.branch)));
     });
-    const results = [];
+    const results: SweepResult[] = [];
     // One look at the processes rules out the busy folders; a look per folder took 3 s each, 40 minutes a sweep.
     const scan = await scanProcesses(this.opts.procRoot);
     const now = this.opts.now?.() ?? Date.now(), dead = new Set<string>();
@@ -577,7 +579,9 @@ export class WorktreeCleanup {
       const asked = this.asked.get(row.dir);
       if (!row.owned || (asked?.head === row.head && now - asked.at < FORGE_RECHECK)) continue;
       const busy = this.opts.liveDirs().some((d) => inside(d, row.dir)) || await processUse(row.dir, this.opts.procRoot, scan);
-      results.push({ dir: row.dir, ...busy ? { removed: false, reason: IN_USE } : await this.remove(row.dir, false, { scan, repo: row.repo, dead }) });
+      const result = { dir: row.dir, ...busy ? { removed: false, reason: IN_USE } : await this.remove(row.dir, false, { scan, repo: row.repo, dead }) };
+      results.push(result);
+      onResult?.(result);
     }
     return results;
   }

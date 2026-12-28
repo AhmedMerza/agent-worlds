@@ -5,6 +5,7 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-28
+- **Updating often no longer stops the worktree cleanup.** Each restart began a full hour's wait, so on a day of updates it never ran. It now first runs five minutes after a start, then an hour after each run ends, and logs each folder as it is settled instead of all at the end.
 - **Attach photos and videos in a chat, from a phone too.** The paperclip beside the message box takes several at once, up to 500 MB each (a pasted or dropped file in the terminal too; it was 10 MB), with a preview and upload progress. The agent gets each file's path; your message in the chat shows the photo or video itself.
 - **"/" in a chat lists the commands you can pick**: the project's, the built-in ones, yours and your plugins' for Claude Code; built-in ones and skills (`$name`) for Codex. A command that answers in the terminal opens it. Unsent messages now stay with the chat you wrote them in.
 - **A message sent while Claude is working no longer vanishes from the chat.** Claude records those differently and the chat skipped them. What you sent also stays, marked "Sent", when you leave the chat or send something else before it is read.

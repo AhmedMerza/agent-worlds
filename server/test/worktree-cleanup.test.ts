@@ -155,6 +155,34 @@ test('server inventory, explicit confirmation, live session protection, removed-
   } finally { await app.close(); }
 });
 
+test('the server cleans up by itself soon after a start, without waiting an hour', async (t) => {
+  const { startServer } = await import('../src/server.ts');
+  const { parseConfig } = await import('../src/config.ts');
+  const f = await fixture(), logs = join(f.home, 'logs'), lines: string[] = [];
+  mkdirSync(logs, { recursive: true });
+  t.mock.method(console, 'warn', (...a: unknown[]) => { lines.push(a.join(' ')); });
+  const app = startServer({ ...parseConfig({ worlds: [{ id: 'test', repos: [f.repo] }], claudeProjectsDir: logs }), port: 0 }, 'cleanup-timer-token', {
+    home: f.home, procRoot: f.proc, tmuxPanes: async () => new Map(), cleanupFirstMs: 50,
+    deps: { repoInfo: async () => ({ repo: f.repo, branch: f.branch, worktree: true }), tmuxSessionOf: async () => null },
+    cleanupForge: async () => ({ state: 'merged', headSha: f.head, mergedAt: new Date(f.now - CLEANUP_DELAY - 1000).toISOString(), url: 'https://example.com/pr/1' }),
+  });
+  await app.listen();
+  try {
+    const done = () => lines.some((l) => l.includes('cleanup finished: 1 removed, 0 kept'));
+    for (const end = Date.now() + 20_000; !done() && Date.now() < end;) await new Promise((ok) => setTimeout(ok, 50));
+    assert.ok(done(), lines.join('\n')); assert.equal(existsSync(f.dir), false);
+  } finally { await app.close(); }
+});
+
+test('a sweep reports each checkout as it is settled, not at the end', async () => {
+  const f = await fixture(), second = join(`${f.repo}-worktrees`, 'aw-second');
+  git(f.repo, 'worktree', 'add', '-b', 'aw/second', second); writeFileSync(join(second, 'new'), 'x');
+  const seen: string[] = [];
+  const all = await f.cleaner.sweep((r) => { seen.push(r.dir); if (r.dir === f.dir) f.live.push(second); });
+  assert.deepEqual(seen, all.map((r) => r.dir)); assert.equal(all.length, 2);
+  assert.equal(all.find((r) => r.dir === second)!.reason, 'In use by a session, run or process', 'the second was settled after the first was reported');
+});
+
 test('changes made while forge checks run are rechecked before removal', async () => {
   const f = await fixture();
   const cleaner = new WorktreeCleanup({ home: f.home, repos: () => [f.repo], liveDirs: () => [], procRoot: f.proc,
