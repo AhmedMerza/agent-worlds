@@ -261,7 +261,7 @@ Code and Codex conversations; other agents open in their terminal.
 
 **Jobs** (in the header, or under **More** on a phone) shows what runs on this computer now and what waits:
 how long each job has run, the session that started it (press its name to open it), how many run at once and
-how busy the computer is. Press a card to see only that kind. It changes nothing: to stop a job, ask its session.
+how busy the computer is. Press a card to see only that kind. The page stops nothing itself: **Copy a request to stop it** on a stuck job gives you the words to send to any session.
 
 - **Tests and builds** come from a shared `heavy` queue, read from its lock folder (`$HEAVY_DIR`, default
   `/tmp/heavy-slots`). While that folder holds a `PAUSE` file, the page says new jobs are paused and since when.

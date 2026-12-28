@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import type { JobsInfo, LocalJob } from '../types'
-import { jobsInfo, openChat, state } from '../store'
+import { jobsInfo, openChat, showToast, state } from '../store'
+import { copyText } from '../clipboard'
 import { durationText, nameOf } from '../logic'
 import { enterRow, leaveRow, openOverlay } from '../motion'
 
@@ -37,6 +38,7 @@ onMounted(() => {
 onUnmounted(() => { clearInterval(timer); motion?.revert(); (opener as HTMLElement | null)?.focus?.({ preventScroll: true }) })
 
 const LANE: Record<Group, string> = { test: 'Tests', batch: 'Builds and big jobs', owner: 'Your own runs', ci: 'GitLab CI' }
+const KIND: Record<LocalJob['lane'], string> = { test: 'Test', batch: 'Big job', owner: 'Yours' }
 const cards = computed(() => [
   ...(info.value?.queue?.lanes ?? []).map((l) => ({ key: l.lane as Group, used: l.used, cap: l.cap as number | null, foot: l.waiting ? `${l.waiting} waiting` : 'none waiting' })),
   ...(info.value?.ci ? [{ key: 'ci' as Group, used: info.value.ci.length, cap: null, foot: 'on this computer' }] : []),
@@ -52,7 +54,17 @@ const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit
 const folder = (j: LocalJob) => j.folder?.split('/').filter(Boolean).pop() ?? ''
 const loadPct = computed(() => (info.value ? Math.min(100, (info.value.load / info.value.cpus) * 100) : 0))
 const sessionOf = (j: LocalJob) => (j.pane ? Object.values(state.sessions).find((s) => s.tmux?.pane === j.pane) : undefined)
-function openSession(id: string) { emit('close'); openChat(id) }
+function openSession(id: string) {
+  // On a phone this page has its own history entry, and leaving takes one Back: a chat opened before that would be the thing it closes.
+  if (history.state?.awDialog) window.addEventListener('popstate', () => openChat(id), { once: true })
+  else openChat(id)
+  emit('close')
+}
+/** Words to send to any session: this page itself stops nothing. */
+async function copyRequest(j: LocalJob) {
+  const text = `A job on this computer looks stuck. It has run for ${ago(j.since)} and done almost no work for ${ago(j.quietSince!)}. Check that it is really stuck, and if so stop only this job: process ${j.id}, in ${j.folder ?? 'an unknown folder'}, command: ${j.command}`
+  showToast(await copyText(text) ? 'Copied. Paste it in a chat and send it.' : 'Could not copy. Ask a session to check process ' + j.id + '.')
+}
 function toggle(id: string) { const s = new Set(opened.value); if (!s.delete(id)) s.add(id); opened.value = s }
 </script>
 
@@ -68,7 +80,7 @@ function toggle(id: string) { const s = new Set(opened.value); if (!s.delete(id)
     <div v-if="info" class="jobs-body">
       <div v-if="info.queue?.pausedSince || stuck" class="jobs-notes" role="status">
         <p v-if="info.queue?.pausedSince"><b>New tests and builds are paused</b> since {{ clock(info.queue.pausedSince) }}, usually because this computer is too busy. Running jobs go on.</p>
-        <p v-if="stuck"><b>{{ stuck === 1 ? '1 job looks stuck' : `${stuck} jobs look stuck` }}</b> and {{ stuck === 1 ? 'holds' : 'hold' }} a place in the queue. Ask its session to stop it, or any session if its own has ended.</p>
+        <p v-if="stuck"><b>{{ stuck === 1 ? '1 job looks stuck' : `${stuck} jobs look stuck` }}</b> and {{ stuck === 1 ? 'takes' : 'take' }} a place that waiting jobs need. Press <b>Copy a request</b> on it, then paste that in any chat.</p>
       </div>
       <div class="job-cards">
         <button v-for="(c, i) in cards" :key="c.key" class="job-card" :aria-pressed="only === c.key" :data-index="i" @click="only = only === c.key ? null : c.key">
@@ -93,8 +105,8 @@ function toggle(id: string) { const s = new Set(opened.value); if (!s.delete(id)
             <li v-for="(j, i) in running" :key="j.id" :class="['job-row', { stuck: j.quietSince }]" :data-index="i">
               <button class="job-cmd" :aria-expanded="opened.has(j.id)" title="Show the whole command" @click="toggle(j.id)"><code>{{ j.command }}</code></button>
               <span class="job-time">{{ ago(j.since) }}</span>
-              <span v-if="j.quietSince" class="job-stuck"><b>Looks stuck</b> almost no work done for {{ ago(j.quietSince) }}</span>
-              <span class="job-meta"><button v-if="sessionOf(j)" class="linkbtn" @click="openSession(sessionOf(j)!.id)">{{ nameOf(sessionOf(j)!) }}</button><span v-else>session ended or not known</span><span v-if="folder(j)" class="job-folder">{{ folder(j) }}</span></span>
+              <span v-if="j.quietSince" class="job-stuck"><b>Looks stuck</b> almost no work done for {{ ago(j.quietSince) }} <button class="btn" @click="copyRequest(j)">Copy a request to stop it</button></span>
+              <span class="job-meta"><span class="tag">{{ KIND[j.lane] }}</span><button v-if="sessionOf(j)" class="linkbtn" @click="openSession(sessionOf(j)!.id)">{{ nameOf(sessionOf(j)!) }}</button><span v-else>session ended or not known</span><span v-if="folder(j)" class="job-folder">{{ folder(j) }}</span></span>
             </li>
           </TransitionGroup>
         </section>
@@ -117,8 +129,8 @@ function toggle(id: string) { const s = new Set(opened.value); if (!s.delete(id)
           <TransitionGroup tag="ul" class="dev-rows" :css="false" appear @enter="enterRow" @leave="leaveRow">
             <li v-for="(j, i) in waiting.slice(0, shownWaiting)" :key="j.id" class="job-row" :data-index="i % STEP">
               <button class="job-cmd" :aria-expanded="opened.has(j.id)" title="Show the whole command" @click="toggle(j.id)"><code>{{ j.command }}</code></button>
-              <span class="job-time">{{ ago(j.since) }}</span>
-              <span class="job-meta"><button v-if="sessionOf(j)" class="linkbtn" @click="openSession(sessionOf(j)!.id)">{{ nameOf(sessionOf(j)!) }}</button><span v-else>session ended or not known</span><span v-if="folder(j)" class="job-folder">{{ folder(j) }}</span></span>
+              <span class="job-time"><span class="soon">waiting</span> {{ ago(j.since) }}</span>
+              <span class="job-meta"><span class="tag">{{ KIND[j.lane] }}</span><button v-if="sessionOf(j)" class="linkbtn" @click="openSession(sessionOf(j)!.id)">{{ nameOf(sessionOf(j)!) }}</button><span v-else>session ended or not known</span><span v-if="folder(j)" class="job-folder">{{ folder(j) }}</span></span>
             </li>
           </TransitionGroup>
           <div v-if="waiting.length > STEP" class="jobs-more">
