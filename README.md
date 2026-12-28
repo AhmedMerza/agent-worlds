@@ -208,7 +208,7 @@ exact commit. A toast says whether it was deleted or why it was kept. The remote
 touched. `/exit`, a restart or a crash deletes nothing, nor does ending a session while another one,
 a live run or a conversation still offered for Resume uses the folder.
 
-**Every hour**, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
+**Every hour**, and first five minutes after a start, Agent Worlds also removes checkouts whose request `gh` or `glab` confirms merged at that
 exact HEAD at least three days ago, with their commits pushed. A source branch deleted by the forge
 after merge is fine; an unreachable forge or remote is not. It asks about each idle checkout once a day.
 Its own checkouts also go without a merge once nothing was committed or switched in them for three days,
