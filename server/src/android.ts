@@ -28,6 +28,8 @@ export type Phone = {
   state: string;
   transport: 'usb' | 'wifi' | 'emulator';
   name: string;
+  /** Maker and model: the phone's own name can be anything its owner (or a repair tool) typed. */
+  model: string | null;
   android: string | null;
   battery: number | null;
   /** Tap and type from the browser: off until turned on for this phone. */
@@ -48,13 +50,14 @@ export function parseDevices(out: string): { serial: string; state: string; tran
 }
 
 /** The phone's own name (Settings › About phone), else its maker and model. Read-only queries. */
-export function parseInfo(out: string, model: string | null): { name: string; android: string | null; battery: number | null } {
+export function parseInfo(out: string, model: string | null): { name: string; model: string | null; android: string | null; battery: number | null } {
   const [deviceName, market, maker, prodModel, release, battery] = out.split('\n').map((l) => l.trim());
   const ok = (s: string | undefined) => !!s && s !== 'null';
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-  const name = ok(deviceName) ? deviceName : ok(market) ? market : [ok(maker) ? cap(maker) : '', ok(prodModel) ? prodModel : model ?? ''].join(' ').trim() || 'Android phone';
+  const made = ok(market) ? market : [ok(maker) ? cap(maker) : '', ok(prodModel) ? prodModel : model ?? ''].join(' ').trim() || null;
+  const name = ok(deviceName) ? deviceName : made ?? 'Android phone';
   const level = /level:\s*(\d+)/.exec(battery ?? '')?.[1];
-  return { name, android: ok(release) ? release : null, battery: level ? Number(level) : null };
+  return { name, model: made, android: ok(release) ? release : null, battery: level ? Number(level) : null };
 }
 
 const INFO_CMD = 'settings get global device_name; getprop ro.product.marketname; getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; dumpsys battery | grep -m1 level';
@@ -89,7 +92,7 @@ export class Phones {
         const v = parseInfo(await run(adb, ['-s', d.serial, 'shell', INFO_CMD], 5_000).catch(() => ''), d.model);
         this.info.set(d.serial, (i = { at: Date.now(), v }));
       }
-      return { serial: d.serial, state: d.state, transport: d.transport, ...(i?.v ?? { name: d.model ?? d.serial, android: null, battery: null }), control: !!this.control[d.serial] };
+      return { serial: d.serial, state: d.state, transport: d.transport, ...(i?.v ?? { name: d.model ?? d.serial, model: d.model, android: null, battery: null }), control: !!this.control[d.serial] };
     }));
   }
   /** A serial adb lists right now as ready; anything else from a URL is refused. */

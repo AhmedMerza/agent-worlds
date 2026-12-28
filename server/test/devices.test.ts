@@ -57,9 +57,11 @@ test('parseDevices and parseInfo: USB, Wi-Fi, emulator, unauthorized; the phone\
   assert.deepEqual(list.map((d) => [d.serial, d.state, d.transport, d.model]), [
     ['R5GL120Q1FW', 'device', 'usb', 'SM A165F'], ['192.168.1.9:5555', 'device', 'wifi', 'Pixel 9'], ['emulator-5554', 'device', 'emulator', 'sdk gphone64'], ['ABC', 'unauthorized', 'usb', null],
   ]);
-  assert.deepEqual(parseInfo('Galaxy A16\n\nsamsung\nSM-A165F\n15\n  level: 82\n', 'SM A165F'), { name: 'Galaxy A16', android: '15', battery: 82 });
-  assert.deepEqual(parseInfo('null\n\nsamsung\nSM-A165F\n15\n', null), { name: 'Samsung SM-A165F', android: '15', battery: null });
+  assert.deepEqual(parseInfo('Galaxy A16\n\nsamsung\nSM-A165F\n15\n  level: 82\n', 'SM A165F'), { name: 'Galaxy A16', model: 'Samsung SM-A165F', android: '15', battery: 82 });
+  assert.deepEqual(parseInfo('null\n\nsamsung\nSM-A165F\n15\n', null), { name: 'Samsung SM-A165F', model: 'Samsung SM-A165F', android: '15', battery: null });
   assert.equal(parseInfo('', 'Pixel 9').name, 'Pixel 9');
+  assert.equal(parseInfo('Repair shop\nRedmi Note 12\nxiaomi\n23021RAA2Y\n13\n', null).model, 'Redmi Note 12', 'the marketing name when the phone has one');
+  assert.equal(parseInfo('', null).model, null);
 });
 
 test('AccessLog: each browser has its own secret; signing one out leaves the others', () => {
@@ -301,7 +303,7 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
   const asBrowser = (path: string, b: unknown) => fetch(base + path, { method: 'POST', headers: { cookie: browserCookie, 'content-type': 'application/json' }, body: JSON.stringify(b) });
   try {
     const list = await (await fetch(`${base}/api/devices`, { headers: H })).json();
-    assert.deepEqual(list.phones, [{ serial: 'emulator-5554', state: 'device', transport: 'emulator', name: 'Pixel Test', android: '16', battery: 50, control: false }]);
+    assert.deepEqual(list.phones, [{ serial: 'emulator-5554', state: 'device', transport: 'emulator', name: 'Pixel Test', model: 'Google Pixel', android: '16', battery: 50, control: false }]);
     assert.equal(await (await fetch(`${base}/api/devices/screenshot?serial=emulator-5554`, { headers: H })).text(), 'PNGDATA');
     assert.equal((await fetch(`${base}/api/devices/screenshot?serial=R5GL120Q1FW`, { headers: H })).status, 404, 'only phones adb lists');
     await assert.rejects(open(`ws://127.0.0.1:${port}/screen?serial=nope`, WH), /HTTP 404/);
