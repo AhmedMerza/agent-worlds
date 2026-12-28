@@ -463,6 +463,8 @@ pre.diff{max-height:320px;overflow:auto}
 .chat-files{list-style:none;margin:0;padding:0;flex:1 0 100%;display:flex;gap:8px;overflow-x:auto;position:relative}
 .chat-wait{flex:1 0 100%;margin:0;font-size:13px;color:var(--muted)}
 .chat-file{flex:none;display:flex;align-items:stretch;max-width:min(300px,100%);background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+/* Phone: two files fit side by side, so you see everything you are about to send. */
+@media (max-width:600px){.chat-file:not(:only-child){max-width:calc(50% - 4px)}}
 .chat-file.failed{border-color:var(--err)}
 .chat-file .thumb{all:unset;box-sizing:border-box;flex:none;width:64px;height:64px;display:grid;place-items:center;background:var(--panel-2);color:var(--muted);cursor:zoom-in}
 .chat-file .thumb.still{cursor:default}

@@ -49,7 +49,7 @@ onMounted(() => { history.pushState({ ...history.state, awViewer: true }, ''); w
 onUnmounted(() => {
   window.removeEventListener('popstate', onPop)
   if (history.state?.awViewer) history.back() // closed from outside: its entry goes too
-  window.removeEventListener('keydown', key, true); back?.focus?.()
+  window.removeEventListener('keydown', key, true); back?.focus?.({ preventScroll: true })
 })
 </script>
 

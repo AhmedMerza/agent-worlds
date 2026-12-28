@@ -34,8 +34,10 @@ const items = computed(() => chatItems(turns.value ?? []))
 /** Agent messages as HTML, rendered once per fetched transcript (not on every keystroke in the message box). */
 const html = computed(() => items.value.map((it) => (it.who === 'claude' ? renderMarkdown(it.text) : '')))
 const card = computed(() => (s.value?.card && (NEEDS_YOU.includes(s.value.state) || s.value.state === 'done') ? s.value.card : null))
-const holdsInput = computed(() => (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
-const inputHint = computed(() => s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (s.value?.state === 'working' ? 'Message (it reads this when it can)' : 'Message')
+/** Started in a terminal of your own: nothing here can type into it. */
+const noTerminal = computed(() => !!s.value && !s.value.tmux && !s.value.direct)
+const holdsInput = computed(() => noTerminal.value || (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
+const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (s.value?.state === 'working' ? 'Message (it reads this when it can)' : 'Message')
   : card.value && !cardLive(card.value) ? 'Answer its request in its terminal first' : 'Answer its request above first')
 
 /** The photo open large. Kept here, not in its message: that one is redrawn when the agent reads it. */
@@ -182,7 +184,7 @@ async function send(t: string): Promise<boolean> {
           <div v-else class="bubble claude md" v-html="html[i]" />
           <p v-for="(a, j) in actedAt(i + 1)" :key="'a' + j" class="chat-acted">{{ a.text }}</p>
         </template>
-        <ChatMessage v-for="(w, i) in sent" :key="`${w.text}-${w.seen}`" class="sending" :text="w.text" :note="i < sent.length - 1 ? undefined : s.state === 'working' ? `Sent. ${agentName(s)} is busy and reads it when it can.` : `Sent. Waiting for ${agentName(s)}…`" @open="photo = $event" />
+        <ChatMessage v-for="(w, i) in sent" :key="`${w.at}-${w.ahead}-${w.text}`" class="sending" :text="w.text" :note="i < sent.length - 1 ? undefined : s.state === 'working' ? `Sent. ${agentName(s)} is busy and reads it when it can.` : `Sent. Waiting for ${agentName(s)}…`" @open="photo = $event" />
       </div>
       <Teleport to="body"><ImageViewer v-if="photo" :src="photo.url" :name="photo.name" alt="Attached photo" @close="photo = null" /></Teleport>
       <p v-if="moved" class="chat-moved" role="status">✓ {{ moved }}</p>

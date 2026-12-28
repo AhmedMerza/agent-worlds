@@ -90,7 +90,7 @@ export async function listCommands(agent: AgentId, cwd: string, homes: { claude:
   const [proj, yours, plug] = await Promise.all(agent === 'claude'
     ? [project((d) => claudeDir(join(d, '.claude'), 'project')), claudeDir(homes.claude, 'yours'), plugins(homes.claude, dirs)]
     : [project(async (d) => [...await codexDir(join(d, '.agents', 'skills'), 'project'), ...await codexDir(join(d, '.codex', 'skills'), 'project')]),
-      Promise.all([codexDir(join(homes.codex, 'skills'), 'yours'), codexDir(join(homes.user, '.agents', 'skills'), 'yours')]).then((r) => r.flat()), []]);
+      Promise.all([codexDir(join(homes.codex, 'skills', '.system'), 'built-in'), codexDir(join(homes.codex, 'skills'), 'yours'), codexDir(join(homes.user, '.agents', 'skills'), 'yours')]).then((r) => r.flat()), []]);
   const seen = new Set<string>();
   return [...proj, ...own, ...yours, ...plug].filter((c): c is Command => !!c && !seen.has(c.name) && !!seen.add(c.name));
 }

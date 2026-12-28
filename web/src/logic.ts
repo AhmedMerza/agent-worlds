@@ -661,8 +661,8 @@ const uploadKind = (ext: string): Upload['kind'] | null => (IMAGE.test(ext) ? 'i
 /** The message an agent gets: its text, then each attached file's path. A path never comes first, where "/" would make it a command. */
 export function withFiles(text: string, paths: string[]): string {
   if (!paths.length) return text
-  // a command takes its arguments on its own line
-  return [text || 'Attached:', ...paths].join(/^[/$]\S/.test(text) ? ' ' : '\n')
+  // A command takes its arguments on its own line. One line for all files: Claude marks text of several lines as a paste.
+  return `${text || 'Attached:'}${/^[/$]\S/.test(text) ? ' ' : '\n'}${paths.join(' ')}`
 }
 /** The reverse, for showing a message: photos and videos you attached, taken out of its text. */
 export function splitUploads(message: string): { text: string; files: Upload[] } {
@@ -752,11 +752,23 @@ export function spawnMoved(rules: Record<string, string[]>, id: string, dir: -1 
   return Object.fromEntries(keys.map((k) => (k === id ? other : k === other ? id : k)).map((k) => [k, rules[k]]))
 }
 
-/** A message you sent that its conversation does not show yet. `seen`: how many times it already said the same words. */
-export type Waiting = { text: string; seen: number; at: number }
-const timesSaid = (turns: Turn[], text: string) => turns.filter((t) => t.who === 'you' && t.text.trim() === text).length
+/** A message you sent that its conversation does not show yet. `after`: how that conversation ended when you sent it;
+ *  `ahead`: how many sent before it, with the same words, were still to come. */
+export type Waiting = { text: string; after: string[]; ahead: number; at: number }
+const ENDING = 4
+const turnKey = (t: Turn) => `${t.who}:${t.text}`
 export const waitingFor = (text: string, turns: Turn[], waiting: Waiting[], now: number): Waiting =>
-  ({ text, seen: timesSaid(turns, text) + waiting.filter((w) => w.text === text).length, at: now })
-/** Drops what the conversation now shows, and what an idle agent never recorded (some terminal commands leave no trace). */
-export const stillWaiting = (waiting: Waiting[], turns: Turn[], working: boolean, now: number): Waiting[] =>
-  waiting.filter((w) => timesSaid(turns, w.text) <= w.seen && (working || now - w.at < 120_000))
+  ({ text, after: turns.slice(-ENDING).map(turnKey), ahead: waiting.filter((w) => w.text === text).length, at: now })
+/** Drops what the conversation shows since, and what an idle agent never recorded (some terminal commands leave no trace).
+ *  When the end it was sent after is no longer there, the conversation has moved on past it, or was cleared. */
+export function stillWaiting(waiting: Waiting[], turns: Turn[], working: boolean, now: number): Waiting[] {
+  const keys = turns.map(turnKey)
+  return waiting.filter((w) => {
+    const n = w.after.length
+    let from = n < ENDING ? n : keys.length // a shorter ending is the whole conversation: it can only be at the start
+    while (from >= n && !w.after.every((k, i) => keys[from - n + i] === k)) from--
+    if (from < n) return false
+    const said = turns.slice(from).filter((t) => t.who === 'you' && t.text.trim() === w.text).length
+    return said <= w.ahead && (working || now - w.at < 120_000)
+  })
+}

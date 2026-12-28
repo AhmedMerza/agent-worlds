@@ -8,7 +8,7 @@ const P = '/home/me/.config/agent-worlds/uploads/1766900000000-0a1b2c3d.jpg', V 
 describe('attached files in a message', () => {
   it('go after the text and come back out of it', () => {
     const m = withFiles('look at this', [P, V])
-    expect(m).toBe(`look at this\n${P}\n${V}`)
+    expect(m).toBe(`look at this\n${P} ${V}`)
     expect(splitUploads(m)).toEqual({ text: 'look at this', files: [
       { kind: 'image', name: '1766900000000-0a1b2c3d.jpg', url: '/api/uploads/1766900000000-0a1b2c3d.jpg' },
       { kind: 'video', name: '1766900000000-0a1b2c3d.mp4', url: '/api/uploads/1766900000000-0a1b2c3d.mp4' },
@@ -50,6 +50,13 @@ describe('messages the conversation does not show yet', () => {
     expect(stillWaiting(all, before, true, 1)).toEqual(all)
     expect(stillWaiting(all, [...before, you('go')], true, 1)).toEqual([second, other])
     expect(stillWaiting(all, [...before, you('go'), you('go'), you('/compact')], true, 1)).toEqual([])
+  })
+  it('drops one the conversation has moved on past, and counts only what was said since', () => {
+    const before = [you('continue'), { who: 'claude', text: 'ok' } as Turn]
+    const w = [waitingFor('continue', before, [], 0)]
+    expect(stillWaiting(w, before, true, 1)).toEqual(w)
+    expect(stillWaiting(w, [...before.slice(1), you('continue')], true, 1)).toEqual([])
+    expect(stillWaiting(w, [you('much later')], true, 1)).toEqual([])
   })
   it('does not show one as waiting for ever once the agent is idle', () => {
     const w = [waitingFor('/usage', [], [], 0)]

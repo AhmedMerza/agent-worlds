@@ -1432,7 +1432,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       let text = body.text.replace(/\r\n?/g, '\n');
       if (s.agent === 'codex' && /^\$\S+$/.test(text)) text += ' '; // closes its skill list, which would take the Enter
       if (s.agent === 'codex' && text.match(sys.UPLOAD_PATH)) sentUploads.set(s.id, [...(sentUploads.get(s.id) ?? []), text].slice(-50));
-      if (s.direct) return direct.type(s.direct, text) ? send(res, 200, { ok: true }) : send(res, 409, { error: 'session has ended' });
+      if (s.direct) return (await direct.type(s.direct, text)) ? send(res, 200, { ok: true }) : send(res, 409, { error: 'session has ended' });
       if (!s.tmux) return send(res, 409, { error: 'session is not running in tmux' });
       return (await (opts.typeInto ?? sys.typeInto)(s.tmux.pane, text))
         ? send(res, 200, { ok: true }) : send(res, 502, { error: 'tmux send-keys failed' });
@@ -2006,7 +2006,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       // Agent and id only: a repo folder or branch name could carry a newline (typed as Enter) or text aimed at the agent.
       const from = [...new Set(mail.map((m) => store.sessions.get(m.from)).filter((x) => !!x).map((x) => `${AGENTS[x.agent].name} ${x.id.slice(0, 8).replace(/[^\w-]/g, '')}`))].join(', ') || 'another session';
       const notice = `${MAIL_NOTICE} ${mail.length === 1 ? 'A new message' : `${mail.length} new messages`} from ${from}: call the aw_inbox tool to read, and aw_send to reply.`;
-      const typed = s.direct ? direct.type(s.direct, notice) : s.tmux ? await (opts.typeInto ?? sys.typeInto)(s.tmux.pane, notice) : false;
+      const typed = s.direct ? await direct.type(s.direct, notice) : s.tmux ? await (opts.typeInto ?? sys.typeInto)(s.tmux.pane, notice) : false;
       if (typed) mailbox.markNotified(mail);
     }
   }

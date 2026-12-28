@@ -2,7 +2,7 @@
 import { reactive } from 'vue'
 interface Attachment { key: number; name: string; kind: 'image' | 'video' | 'file'; preview: string; pct: number; path?: string; error?: string; file: File; cancel?: () => void }
 /** Unsent messages by session: they survive looking at another chat, and never end up in it. */
-const drafts = reactive<Record<string, { text: string; files: Attachment[] }>>({})
+const drafts = reactive<Record<string, { text: string; files: Attachment[]; sending: boolean }>>({})
 let keys = 0
 const MAX = 500 * 1024 * 1024 // the server's limit
 </script>
@@ -11,19 +11,18 @@ const MAX = 500 * 1024 * 1024 // the server's limit
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Command, Session } from '../types'
 import { agentName, commandQuery, matchCommands, nameOf, withFiles } from '../logic'
-import { focusTerminal, sessionCommands, uploadWithProgress } from '../store'
+import { focusTerminal, selected, sessionCommands, uploadWithProgress } from '../store'
 import { enterRow, leaveRow, reduced, DUR, EASE } from '../motion'
 import { gsap } from 'gsap'
 import ImageViewer from './ImageViewer.vue'
 
 /** The message box: text, attached photos and videos, and a menu of commands when the message starts with "/". */
 const props = defineProps<{ s: Session; hint: string; disabled: boolean; send: (text: string) => Promise<boolean> }>()
-drafts[props.s.id] ??= { text: '', files: [] }
+drafts[props.s.id] ??= { text: '', files: [], sending: false }
 const draft = drafts[props.s.id] // read back: the assignment itself gives the plain object, which updates nothing
 const box = ref<HTMLTextAreaElement | null>(null)
 const picker = ref<HTMLInputElement | null>(null)
 const form = ref<HTMLElement | null>(null)
-const sending = ref(false)
 const large = ref<Attachment | null>(null)
 
 // ---- photos and videos
@@ -104,18 +103,19 @@ const closeMenu = (el: Element, done: () => void) => { if (reduced()) return don
 
 // ---- sending
 // a lone "/" is an open menu, not a message
-const canSend = computed(() => draft.text.trim() !== '/' && !!(draft.text.trim() || draft.files.length) && !sending.value && !uploading.value && !failed.value && !props.disabled)
+const canSend = computed(() => draft.text.trim() !== '/' && !!(draft.text.trim() || draft.files.length) && !draft.sending && !uploading.value && !failed.value && !props.disabled)
 async function submit() {
   if (!canSend.value) return
   const text = draft.text.trim(), files = [...draft.files]
-  sending.value = true
+  const id = props.s.id
+  draft.sending = true
   try {
     if (!await props.send(withFiles(text, files.map((a) => a.path!)))) return
     if (draft.text.trim() === text) draft.text = '' // keep what you typed while it was on its way
     for (const a of files) remove(a)
     const c = all.value?.find((x) => x.name === text.split(/\s/)[0])
-    if (c?.terminal) focusTerminal() // its picker or answer is drawn there
-  } finally { sending.value = false }
+    if (c?.terminal && selected.value?.id === id) focusTerminal() // its picker or answer is drawn there
+  } finally { draft.sending = false }
 }
 // Enter sends, Shift+Enter is a new line (not while an IME is composing a word). In the menu, Enter and Tab pick.
 function onKey(e: KeyboardEvent) {
@@ -175,7 +175,7 @@ function onKey(e: KeyboardEvent) {
       ref="box" v-model="draft.text" rows="1" dir="auto" enterkeyhint="send" aria-autocomplete="list" :aria-controls="menu ? 'chat-cmds' : undefined" :aria-activedescendant="menu && found.length ? `chat-cmd-${active}` : undefined"
       :aria-label="`Message ${nameOf(s)}`" :placeholder="hint" :disabled="disabled" @keydown="onKey" @paste="onPaste"
     />
-    <button class="btn primary" :disabled="!canSend">{{ sending ? 'Sending…' : 'Send' }}</button>
+    <button class="btn primary" :disabled="!canSend">{{ draft.sending ? 'Sending…' : 'Send' }}</button>
     <Teleport to="body"><ImageViewer v-if="large" :src="large.preview" :name="large.name" :alt="large.name" @close="large = null" /></Teleport>
   </form>
 </template>

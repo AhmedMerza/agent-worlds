@@ -71,6 +71,8 @@ watch(chatTick, async () => {
   if (!chatOpen.value) { chatOpen.value = true; history.pushState({ awChat: true }, '') }
 })
 function closeChat() { if (history.state?.awChat) history.back(); else chatOpen.value = false }
+// A reload keeps the history entry but not the open chat: without this, Back would first land on that stale entry.
+if (history.state?.awChat) history.replaceState(null, '')
 // Back from a picture opened in the chat lands on the chat's own entry: it stays open.
 const onPop = () => { if (!history.state?.awChat) chatOpen.value = false }
 watch(tab, (t) => { if (t !== 'chats' && chatOpen.value) closeChat() })

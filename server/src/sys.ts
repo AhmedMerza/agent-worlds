@@ -118,9 +118,20 @@ export function endPane(pane: string): Promise<string | null> {
   return runErr('tmux', ['kill-pane', '-t', pane]);
 }
 
+const typing = new Map<string, Promise<unknown>>();
+/** One message at a time per terminal: a second one typed before the first's Enter would join it. */
+export function inTurn<T>(terminal: string, type: () => Promise<T>): Promise<T> {
+  const mine = (typing.get(terminal) ?? Promise.resolve()).then(type);
+  const done = mine.catch(() => {}).then(() => { if (typing.get(terminal) === done) typing.delete(terminal); });
+  typing.set(terminal, done);
+  return mine;
+}
+
 /** Type literal text into a pane, then press Enter. Text never touches a shell. */
 export async function typeInto(pane: string, text: string): Promise<boolean> {
-  if (!PANE_RE.test(pane)) return false;
+  return PANE_RE.test(pane) && inTurn(pane, () => typeNow(pane, text));
+}
+async function typeNow(pane: string, text: string): Promise<boolean> {
   if (text && (await run('tmux', ['send-keys', '-t', pane, '-l', '--', text])) === null) return false;
   // An Enter right behind the text lands in the same paste burst: Codex then keeps it as a newline in its input box.
   if (text) await new Promise((r) => setTimeout(r, enterDelay(text)));

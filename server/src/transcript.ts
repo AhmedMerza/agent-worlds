@@ -44,12 +44,15 @@ const textOf = (content: unknown): string => {
   return content.filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
 };
 
+/** Claude wraps text that arrives in one go in these tags (your own words too, when the chat types several lines). */
+const unwrapPaste = (t: string) => t.replace(/<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, '$2').trim();
+
 /** A prompt the person typed (not a tool result, slash-command echo or injected meta message). */
 export function userPrompt(e: Entry): string | null {
   if (e.type !== 'user' || e.isMeta || e.message?.role !== 'user') return null;
   const t = textOf(e.message.content).trim();
-  if (!t || t.startsWith('<') || t.startsWith('[Request interrupted')) return null;
-  return t;
+  if (!t || (t.startsWith('<') && !t.startsWith('<pasted_content ')) || t.startsWith('[Request interrupted')) return null;
+  return unwrapPaste(t) || null;
 }
 
 /**
@@ -212,7 +215,7 @@ export function slashCommand(e: Entry): string | null {
 function queuedPrompt(e: Entry): string | null {
   const a = e.type === 'attachment' ? e.attachment : null;
   if (a?.type !== 'queued_command' || a.commandMode !== 'prompt' || a.isMeta || (a.origin && a.origin.kind !== 'human')) return null;
-  return textOf(a.prompt).trim() || null;
+  return unwrapPaste(textOf(a.prompt)) || null;
 }
 
 /** The conversation as turns, oldest first: what you typed, what Claude wrote, and one line per tool step. */

@@ -524,6 +524,7 @@ const server = http.createServer(async (req, res) => {
     } else if (m[2] === 'ack') {
       Object.assign(s, { state: 'idle', waitingSince: null, card: null, now: 'Ready for a new task' }); upsert(s)
     } else if (s.card?.kind === 'asking') { resume(s, 'Continuing with your reply') }
+    else if (!s.tmux) return json(409, { error: 'session is not running in tmux' })
     else {
       s.log.push({ t: now(), text: `Input: ${body.text}` }); upsert(s)
       // like a real agent: it reads the message a little later, then answers
