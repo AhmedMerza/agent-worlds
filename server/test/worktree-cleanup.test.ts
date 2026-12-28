@@ -175,12 +175,12 @@ test('the server cleans up by itself soon after a start, without waiting an hour
 });
 
 test('a sweep reports each checkout as it is settled, not at the end', async () => {
-  const f = await fixture(), second = join(`${f.repo}-worktrees`, 'aw-second');
-  git(f.repo, 'worktree', 'add', '-b', 'aw/second', second); writeFileSync(join(second, 'new'), 'x');
-  const seen: string[] = [];
-  const all = await f.cleaner.sweep((r) => { seen.push(r.dir); if (r.dir === f.dir) f.live.push(second); });
+  const f = await fixture(), second = join(`${f.repo}-worktrees`, 'aw-second'), seen: string[] = [];
+  git(f.repo, 'worktree', 'add', '-b', 'aw/second', second);
+  // The first report puts the other folder in use: only a sweep still under way can notice.
+  const all = await f.cleaner.sweep((r) => { if (!seen.length) f.live.push(r.dir === second ? f.dir : second); seen.push(r.dir); });
   assert.deepEqual(seen, all.map((r) => r.dir)); assert.equal(all.length, 2);
-  assert.equal(all.find((r) => r.dir === second)!.reason, 'In use by a session, run or process', 'the second was settled after the first was reported');
+  assert.equal(all[1].reason, 'In use by a session, run or process');
 });
 
 test('changes made while forge checks run are rechecked before removal', async () => {
