@@ -72,22 +72,26 @@ const oneLine = (s: string, max = 200) => {
 
 export type HistoryItem = { sessionId: string; cwd: string | null; lastPrompt: string | null; lastActivity: number; agent?: 'kimi' | 'codex' };
 
-/** A folder that belongs to `repo`: the repo itself, a folder inside it, or one of its `<repo>-worktrees`. */
-export const inRepo = (cwd: string, repo: string) => cwd === repo || cwd.startsWith(repo + '/') || cwd.startsWith(repo + '-worktrees/');
+/** The folder a repo's worktrees go in: `<repo>-worktrees`, under `root` (`worktreesDir`) when set, by full path so repos of the same name never share one. */
+export const worktreesOf = (repo: string, root?: string) => join(root ?? '/', `${repo}-worktrees`);
+
+/** A folder that belongs to `repo`: the repo itself, a folder inside it, or one of its worktrees, next to it or under `root`. */
+export const inRepo = (cwd: string, repo: string, root?: string) => cwd === repo || cwd.startsWith(repo + '/')
+  || cwd.startsWith(worktreesOf(repo) + '/') || (!!root && cwd.startsWith(worktreesOf(repo, root) + '/'));
 
 /**
  * Most recent sessions, newest first, reading only the tail (and the head when the tail has no cwd).
  * With `repo`, only that repo's: project folders are picked by name first, then each transcript's cwd decides
  * (a look-alike such as `<repo>-admin` shares the folder-name prefix but not the cwd).
  */
-export async function history(dir: string, limit: number, repo?: string): Promise<HistoryItem[]> {
-  const name = repo ? projectDirName(repo) : '';
-  const files = transcripts(dir, repo ? (p) => p === name || p.startsWith(name + '-') : undefined).sort((a, b) => b.mtime - a.mtime);
+export async function history(dir: string, limit: number, repo?: string, root?: string): Promise<HistoryItem[]> {
+  const name = repo ? projectDirName(repo) : '', away = repo && root ? projectDirName(worktreesOf(repo, root)) : null;
+  const files = transcripts(dir, repo ? (p) => p === name || p.startsWith(name + '-') || (!!away && p.startsWith(away + '-')) : undefined).sort((a, b) => b.mtime - a.mtime);
   const read = (f: File) => transcriptSummary(f.path).then((s) => ({ sessionId: f.sessionId, ...s, lastActivity: Math.round(f.mtime) }));
   if (!repo) return Promise.all(files.slice(0, limit).map(read));
   const out: HistoryItem[] = [];
   for (let i = 0; i < files.length && out.length < limit; i += 50) {
-    for (const h of await Promise.all(files.slice(i, i + 50).map(read))) if (h.cwd && inRepo(h.cwd, repo) && out.length < limit) out.push(h);
+    for (const h of await Promise.all(files.slice(i, i + 50).map(read))) if (h.cwd && inRepo(h.cwd, repo, root) && out.length < limit) out.push(h);
   }
   return out;
 }
@@ -123,7 +127,7 @@ export async function kimiLastPrompt(dir: string): Promise<string | null> {
 }
 
 /** Most recent Kimi sessions, newest first, like history(); `repo` keeps that repo's. */
-export async function kimiHistory(home: string, limit: number, repo?: string): Promise<HistoryItem[]> {
+export async function kimiHistory(home: string, limit: number, repo?: string, root?: string): Promise<HistoryItem[]> {
   const found = new Map<string, { dir: string; cwd: string; updatedAt: number }>();
   for (const base of kimiHomes(home)) {
     if (!existsSync(base)) continue;
@@ -132,7 +136,7 @@ export async function kimiHistory(home: string, limit: number, repo?: string): P
         const id = basename(f);
         if (found.has(id) || !SESSION_ID_RE.test(id)) continue;
         const st = await kimiState(join(base, f));
-        if (st && (!repo || inRepo(st.cwd, repo))) found.set(id, { dir: join(base, f), ...st });
+        if (st && (!repo || inRepo(st.cwd, repo, root))) found.set(id, { dir: join(base, f), ...st });
       }
     } catch { /* unreadable home */ }
   }
@@ -321,11 +325,11 @@ export function codexModels(codexHome: string): { slug: string; listed: boolean 
 }
 
 /** Most recent Codex sessions, newest first; `repo` keeps that repo's. */
-export async function codexHistory(codexHome: string, limit: number, repo?: string): Promise<HistoryItem[]> {
+export async function codexHistory(codexHome: string, limit: number, repo?: string, root?: string): Promise<HistoryItem[]> {
   const found = new Map<string, { path: string; cwd: string; mtime: number }>();
   for (const f of codexRollouts(codexHome)) {
     const meta = codexMeta(f.path);
-    if (!meta || found.has(meta.id) || (repo && !inRepo(meta.cwd, repo))) continue;
+    if (!meta || found.has(meta.id) || (repo && !inRepo(meta.cwd, repo, root))) continue;
     found.set(meta.id, { path: f.path, cwd: meta.cwd, mtime: f.mtime });
     if (found.size >= limit) break;
   }

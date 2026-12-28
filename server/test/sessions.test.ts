@@ -13,6 +13,7 @@ import { Insights, runClaude } from '../src/insights.ts';
 import { parseConfig } from '../src/config.ts';
 import { createSession, runErr } from '../src/sys.ts';
 import { startServer } from '../src/server.ts';
+import { WorktreeCleanup } from '../src/worktree-cleanup.ts';
 import { ev, stubClaude, tmp } from './fixtures.ts';
 import { createServer as createNetServer } from 'node:net';
 
@@ -52,6 +53,22 @@ function setup(root: string, opts: { clients?: boolean; userSettingsPath?: strin
   return { store, emitted, cfg, stats };
 }
 const card = (store: Store, id = 'sess-1') => (store.list().find((s: any) => s.id === id) as any).card;
+
+test('worktreesDir: the worktree goes there and the cleanup finds it; a missing folder makes nothing', async () => {
+  const repo = gitRepo(), root = realpathSync(tmp()), home = tmp(), made: string[] = [];
+  const start = (worktreesDir: string) => createSession({ repo, task: 'move me', worktree: true, worktreesDir, home, setup: { enabled: false }, claudeBin: stubClaude(tmp(), 'sleep 30'), prefix: 'awtest-' });
+  await assert.rejects(start(join(root, 'unmounted')), /Is its disk mounted\?/);
+  assert.equal(git(repo, 'branch', '--list', 'aw/*').trim(), ''); assert.equal(existsSync(join(root, 'unmounted')), false);
+  const r = await start(root); made.push(r.tmuxSession);
+  try {
+    assert.equal(r.dir, join(root, `${repo}-worktrees`, r.branch!.replace(/\//g, '-')));
+    assert.equal(git(r.dir, 'branch', '--show-current').trim(), r.branch);
+    const rows = await new WorktreeCleanup({ home, repos: () => [repo], liveDirs: () => [] }).list();
+    assert.deepEqual(rows.map((x) => [x.dir, x.owned]), [[r.dir, true]]);
+  } finally { for (const t of made) try { execFileSync('tmux', ['kill-session', '-t', '=' + t]); } catch { /* already gone */ } }
+  assert.equal(parseConfig({ worktreesDir: root }).worktreesDir, root);
+  assert.throws(() => parseConfig({ worktreesDir: 'wt' }), /absolute/);
+});
 
 test('createSession: an agent that exits at once still leaves its pane id, so the sweep can clear its card', async () => {
   const dir = tmp(), bin = join(dir, 'gone');
@@ -124,7 +141,7 @@ test('POST /api/sessions validates, PWA files are public, multiple listen addres
   const calls: any[] = [];
   // a free port (the fixed test slot may be busy with another run)
   const port = await new Promise<number>((ok) => { const s = createNetServer().listen(0, '127.0.0.1', () => { const p = (s.address() as any).port; s.close(() => ok(p)); }); });
-  const cfg = { ...parseConfig({ listen: ['127.0.0.1', '127.0.0.2'], worlds: [{ id: 'web', name: 'Web', repos: [`${root}/repo-a`] }] }), port };
+  const cfg = { ...parseConfig({ listen: ['127.0.0.1', '127.0.0.2'], worlds: [{ id: 'web', name: 'Web', repos: [`${root}/repo-a`] }], worktreesDir: root }), port };
   const app = startServer(cfg, 'k'.repeat(64), {
     webDist: dist, home: root,
     createSession: async (o) => { calls.push(o); if (o.branch === 'boom') throw new Error('git worktree add failed: nope'); return { tmuxSession: 'aw-x-1', dir: o.repo, branch: null }; },
@@ -140,7 +157,7 @@ test('POST /api/sessions validates, PWA files are public, multiple listen addres
     const ok = await post({ worldId: 'web', repo: `${root}/repo-a`, task: 'do it', worktree: true });
     assert.equal(ok.status, 201);
     assert.deepEqual(await ok.json(), { tmuxSession: 'aw-x-1' });
-    assert.deepEqual({ ...calls[0], spawnDirect: undefined }, { spawnDirect: undefined, agent: 'claude', repo: `${root}/repo-a`, task: 'do it', worktree: true, branch: undefined, claudeBin: 'claude', home: root, prefix: undefined });
+    assert.deepEqual({ ...calls[0], spawnDirect: undefined }, { spawnDirect: undefined, agent: 'claude', repo: `${root}/repo-a`, task: 'do it', worktree: true, worktreesDir: cfg.worktreesDir, branch: undefined, claudeBin: 'claude', home: root, prefix: undefined });
     const bad = await post({ worldId: 'web', repo: `${root}/repo-a`, worktree: true, branch: 'boom' });
     assert.equal(bad.status, 422);
     assert.match((await bad.json()).error, /worktree add failed/);

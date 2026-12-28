@@ -5,6 +5,7 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-26
+- `worktreesDir` in `config.json` puts new worktrees in another folder, such as one on a second disk.
 - **The hourly cleanup removes far more finished worktrees.** Run notes that are committed in the repo no longer keep a folder, a folder whose agent moved to another branch or to none is no longer skipped, and a folder idle for three days goes once a remote holds its commits, merged or not. Uncommitted or unpushed work is still always kept. The server log now says which folders were removed.
 - `disposableFiles` in `config.json` names ignored files the cleanup may delete with a worktree, such as test output.
 

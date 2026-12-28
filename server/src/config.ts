@@ -2,7 +2,7 @@ import { setupOptions, type SetupOptions } from './worktree-setup.ts';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, matchesGlob, resolve } from 'node:path';
+import { isAbsolute, join, matchesGlob, resolve } from 'node:path';
 import { parseSpawnAgents, type SpawnAgents } from './agents.ts';
 
 export type World = {
@@ -28,6 +28,8 @@ export type Config = {
   sttPython?: string;
   /** Files git ignores that worktree cleanup may delete, as globs from the checkout's top (test output, generated files). */
   disposableFiles?: string[];
+  /** Where new worktrees go, for example on a second disk; next to their repo when unset (see worktreesOf in history.ts). */
+  worktreesDir?: string;
 };
 
 export const DEFAULTS: Config = {
@@ -75,6 +77,11 @@ export function parseConfig(raw: unknown): Config {
     const tooWide = (g: unknown) => typeof g !== 'string' || !/^[^*?[{(+@!/]/.test(g) || /(^|\/)\.\.?(\/|$)/.test(g) || ['zq7', '.zq7', 'zq7/zq7', '.zq7/zq7'].some((p) => matchesGlob(p, g));
     if (!Array.isArray(r.disposableFiles) || r.disposableFiles.some(tooWide)) throw new Error('disposableFiles must be an array of paths or globs inside a checkout that start with a name, such as "ci-results/**"');
     cfg.disposableFiles = r.disposableFiles as string[];
+  }
+  const wtd = str('worktreesDir')?.replace(/^~(?=\/|$)/, homedir());
+  if (wtd) {
+    if (!isAbsolute(wtd)) throw new Error('worktreesDir must be an absolute path');
+    cfg.worktreesDir = realOrSelf(wtd); // git names worktrees by their real path
   }
   cfg.defaultAgent = str('defaultAgent');
   cfg.defaultProvider = str('defaultProvider');
