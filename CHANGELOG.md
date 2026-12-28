@@ -5,6 +5,7 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-28
+- **Prepare update: tell your boss what was done, in plain words.** On the Updates page, pick what to tell for the period shown and Claude writes a short message in English or Arabic. Merged work is ticked; sessions and to-dos are not, as they may be private, and a project you leave out stays out. Each language keeps its own text. Change any word, add before and after pictures from the pull requests or your own, then share it from the phone's share list, copy it, or open it in email or WhatsApp. Nothing is sent until you send it. When Claude does not answer you get the titles as they are.
 - **What you say into Capture goes on your to-do list.** Each thing you ask for, in Arabic, English or both, becomes a to-do with its project when you named one. Say "start working on it" and **Start session** is ready to press; say "create an issue" and it waits for **Create issue**. Neither happens by itself, and Remove takes an item off the list again.
 - **English names inside Arabic speech are heard better**: the transcriber gets your project names as hints.
 - **On a phone, a session opened from the Updates page stays open.** It closed again at once and left you in Chats.

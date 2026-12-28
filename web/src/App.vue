@@ -99,7 +99,7 @@ function closeChat() {
   const h = history.state
   if (!h?.awChat) { chatOpen.value = false; return }
   leaving = true
-  history.go(-1 - [h.awSheet, h.awDialog, h.awViewer].filter(Boolean).length)
+  history.go(-1 - [h.awSheet, h.awDialog, h.awPrepare, h.awViewer].filter(Boolean).length)
 }
 // A reload keeps the history entry but not the open chat: without this, Back would first land on that stale entry.
 if (history.state?.awChat) history.replaceState(null, '')

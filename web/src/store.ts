@@ -1,6 +1,6 @@
 import { reactive, computed, ref, watch, markRaw } from 'vue'
 import { heardText } from './captures'
-import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, Updates } from './types'
+import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, UpdateMessage, Updates } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
 import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, teamRolesOf, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
@@ -245,6 +245,7 @@ export const retryCapture = (id: string) => api<{ capture: Capture }>('POST', `$
 export const deleteCapture = (id: string) => api<unknown>('DELETE', cap(id))
 export const captureTranscript = (id: string) => api<{ transcript: string | null }>('GET', `${cap(id)}/transcript`)
 export const fetchUpdates = (from: number, to: number) => api<Updates>('GET', `/api/updates?from=${from}&to=${to}`)
+export const writeUpdate = (lang: 'en' | 'ar', items: { group: keyof UpdateMessage; project: string; title: string }[]) => api<{ message: UpdateMessage }>('POST', '/api/updates/message', { lang, items })
 export const pictureSrc = (url: string) => `/api/updates/picture?url=${encodeURIComponent(url)}`
 export const addTodo = (t: { title: string; note?: string; repo?: string | null }) => api<{ todo: Todo }>('POST', '/api/todos', t)
 export const editTodo = (id: string, patch: { title?: string; note?: string; repo?: string | null; done?: boolean }) => api<{ todo: Todo }>('PATCH', `/api/todos/${encodeURIComponent(id)}`, patch)

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { startServer } from '../src/server.ts';
 import { parseConfig } from '../src/config.ts';
 import { imageType, Merges, picturesOf, projectOf, Todos, WorkLog, type Change, type Run, type Seen } from '../src/updates.ts';
+import { composeWith, readItems, type UpdateItem } from '../src/update-message.ts';
 import { ev, tmp } from './fixtures.ts';
 
 const HOUR = 3600_000, T = Date.parse('2026-12-27T10:00:00Z');
@@ -271,4 +272,40 @@ test('Merges: over 1,000 on GitHub are asked in halves; an ssh name is looked up
   assert.deepEqual([r.changes.length, r.errors], [2, []]);
   assert.deepEqual([...(await m.where()).projects.get('/r/a')!], ['github.com/me/a']);
   assert.ok(!calls.some((c) => c[0] === 'glab'));
+});
+
+const items: UpdateItem[] = [{ group: 'done', project: 'a', title: 'Add x' }, { group: 'done', project: 'b', title: 'Fix y' }, { group: 'next', project: '', title: 'Check z' }];
+const reply = (parts: unknown[]) => async () => ({ parts });
+
+test('update message: a project or section nobody picked is dropped, and a picked section can not go missing', async () => {
+  const good = [{ section: 'finished', project: 1, points: [' Y  works ', ''] }, { section: 'next', project: 2, points: ['Check z'] }];
+  const m = await composeWith('claude', reply([...good, { section: 'finished', project: 9, points: ['made up'] }, { section: 'in progress', project: 0, points: ['made up'] }, { section: 'finished', project: 1, points: ['More'] }]))(items, 'en');
+  assert.deepEqual(m, { done: [{ project: 'b', points: ['Y works', 'More'] }], doing: [], next: [{ project: '', points: ['Check z'] }] });
+  await assert.rejects(composeWith('claude', reply(good.slice(0, 1)))(items, 'en'), /left out what is next/);
+});
+
+test('update message: the request is checked', () => {
+  assert.equal(typeof readItems({ lang: 'fr', items }), 'string');
+  assert.equal(typeof readItems({ lang: 'en', items: [] }), 'string');
+  assert.equal(typeof readItems({ lang: 'en', items: [null] }), 'string');
+  assert.equal(typeof readItems({ lang: 'en', items: [{ group: 'secret', project: '', title: 'x' }] }), 'string');
+  assert.equal(typeof readItems({ lang: 'en', items: Array(501).fill(items[0]) }), 'string');
+  assert.deepEqual(readItems({ lang: 'ar', items: [{ ...items[0], title: ' two\nlines ' }] }), { lang: 'ar', items: [{ ...items[0], title: 'two lines' }] });
+});
+
+test('server: the update message over HTTP; a Claude that fails is said, not hidden', async () => {
+  const TOKEN = 'f'.repeat(64), H = { 'x-aw-token': TOKEN, 'content-type': 'application/json' };
+  let fail = false;
+  const app = startServer({ ...parseConfig({ worlds: [{ id: 'w', name: 'W', repos: [tmp()] }] }), port: 0 }, TOKEN, { home: tmp(), procRoot: join(tmp(), 'none'),
+    compose: async (i, lang) => { if (fail) throw new Error('secret path'); return { done: [{ project: lang, points: i.map((x) => x.title) }], doing: [], next: [] }; } });
+  await app.listen();
+  try {
+    const post = (body: unknown, headers: Record<string, string> = H) => fetch(`http://127.0.0.1:${(app.server.address() as { port: number }).port}/api/updates/message`, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.deepEqual(await (await post({ lang: 'ar', items: items.slice(0, 1) })).json(), { message: { done: [{ project: 'ar', points: ['Add x'] }], doing: [], next: [] } });
+    assert.equal((await post({ lang: 'en', items: [] })).status, 400);
+    assert.equal((await post({ lang: 'en', items }, { 'content-type': 'application/json' })).status, 401);
+    fail = true;
+    const r = await post({ lang: 'en', items });
+    assert.deepEqual([r.status, await r.json()], [502, { error: 'Claude did not answer' }]);
+  } finally { await app.close(); }
 });

@@ -117,6 +117,9 @@ export interface Work { id: string; repo: string; title: string; branches: strin
 /** GET /api/updates. errors: the sites that could not be asked. */
 export interface Updates { changes: Change[]; errors: { host: string; error: string }[]; work: Work[] }
 
+/** POST /api/updates/message: the picked items in plain words, by project. */
+export type UpdateMessage = Record<'done' | 'doing' | 'next', { project: string; points: string[] }[]>
+
 export type ServerMessage =
   | { type: 'snapshot'; worlds: World[]; sessions: Session[]; recoverable?: RecoverableSession[]; unmanaged?: Unmanaged[]; update?: boolean; tmux?: boolean; runs?: Run[]; captures?: Capture[]; todos?: Todo[] }
   | { type: 'todo'; todo: Todo }
