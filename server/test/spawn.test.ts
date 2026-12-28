@@ -269,8 +269,9 @@ test('a worker that ends on a question tells its lead agent, once per question',
 test("a worker's question comes to you when its lead is silent, gone or can't be told", async () => {
   const { server, hk, call, spawn } = await workerWorld('aw-spawn-ask-you-');
   try {
-    const ask = async (id: string) => {
+    const ask = async (id: string, first?: () => Promise<void>) => {
       const pane = await spawn(id);
+      await first?.();
       await hk({ ...ev.stop, last_assistant_message: 'Should I use A or B?' }, id, pane);
       const s = server.store.sessions.get(id)!;
       assert.equal(s.busy?.kind, 'lead');
@@ -293,8 +294,8 @@ test("a worker's question comes to you when its lead is silent, gone or can't be
     yours(slow);
     assert.equal((await call('%80', 'aw_inbox')).content[0].text.match(/waiting for an answer/g)?.length, 1);
     // The pair traded too many messages: the server refuses the notice, so the lead never hears of it.
-    const capped = await ask('capped-worker');
-    for (let i = 0; i < 60; i++) await call('%80', 'aw_send', { to: 'capped-worker', text: 'x' });
+    // Before the question: on a slow machine the 2 s tick could tell the lead while these are still being sent.
+    const capped = await ask('capped-worker', async () => { for (let i = 0; i < 60; i++) await call('%80', 'aw_send', { to: 'capped-worker', text: 'x' }); });
     await server.deliverMail();
     yours(capped);
     // The lead ended.
