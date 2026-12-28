@@ -42,7 +42,7 @@ async function save(id: string, run: () => ReturnType<typeof editTodo> | ReturnT
   if (!r.ok) failed.value = { id, error: r.error }
   return r.ok
 }
-/** Ticked by mistake: Undo stays until the next one. */
+/** Ticked by mistake: Undo stays until the next one, or until it is put back elsewhere. */
 const ticked = ref<Todo | null>(null)
 const bar = ref<HTMLElement | null>(null)
 async function tick(t: Todo) {
@@ -50,9 +50,11 @@ async function tick(t: Todo) {
 }
 async function undo() { const t = ticked.value!; const r = await editTodo(t.id, { done: false }); if (r.ok) ticked.value = null; else error.value = r.error }
 
+/** The whole list, to bring an opened form into view with its buttons. */
+const list = ref<HTMLElement | null>(null)
 const editing = ref<{ id: string; title: string; note: string; repo: string } | null>(null)
 const deleting = ref(false)
-function edit(t: Todo) { editing.value = { id: t.id, title: t.title, note: t.note, repo: t.repo ?? '' }; deleting.value = false; failed.value = null }
+function edit(t: Todo) { editing.value = { id: t.id, title: t.title, note: t.note, repo: t.repo ?? '' }; deleting.value = false; failed.value = null; void nextTick(() => list.value?.querySelector('.todo-edit')?.scrollIntoView({ block: 'nearest' })) }
 async function saveEdit() {
   const e = editing.value!
   // Only a changed project is sent: the old one may be in no world any more.
@@ -69,14 +71,14 @@ const sessionOf = (t: Todo): Session | null => (!t.start ? null : t.start.sessio
 </script>
 
 <template>
-  <div class="todo">
+  <div ref="list" class="todo">
     <form class="todo-add" @submit.prevent="add">
       <input ref="titleIn" v-model="title" class="todo-in" dir="auto" maxlength="250" placeholder="Something to do or check" aria-label="New to-do" enterkeyhint="done">
       <select v-model="repo" class="todo-in" aria-label="Project of the new to-do"><option value="">No project</option><option v-for="r in repos" :key="r.path" :value="r.path">{{ r.label }}</option></select>
       <button class="btn primary" :disabled="adding">{{ adding ? 'Adding…' : 'Add' }}</button>
     </form>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
-    <p v-if="ticked" ref="bar" class="todo-undo" role="status"><b aria-hidden="true">✓</b><span dir="auto">Done: {{ ticked.title }}</span><button class="btn" @click="undo">Undo</button></p>
+    <p v-if="ticked && state.todos[ticked.id]?.doneAt" ref="bar" class="todo-undo" role="status"><b aria-hidden="true">✓</b><span dir="auto">Done: {{ ticked.title }}</span><button class="btn" @click="undo">Undo</button></p>
     <select v-if="used.length > 1" v-model="project" class="todo-in todo-filter" aria-label="Show to-dos of"><option value="">Show all projects ({{ all.length }})</option><option v-for="r in used" :key="r.path" :value="r.path">{{ r.label }}</option></select>
     <p v-if="!all.length" class="up-none">Nothing on the list. Add what you want to do or check, so it is not lost.</p>
     <TransitionGroup tag="ul" class="up-rows" move-class="team-move" :css="false" @enter="enterRow" @leave="leaveRow">
@@ -103,7 +105,7 @@ const sessionOf = (t: Todo): Session | null => (!t.start ? null : t.start.sessio
             <span v-if="t.note" class="todo-note" dir="auto">{{ t.note }}</span>
             <span class="up-sub"><span v-if="t.repo">{{ baseName(t.repo) }}</span><span class="todo-hint">Edit</span></span>
           </button>
-          <button v-if="sessionOf(t)" class="btn todo-go" @click="$emit('open', sessionOf(t)!)"><span :class="['dot', sessionOf(t)!.state]" />{{ stateLabel(sessionOf(t)!, state.now) }}</button>
+          <button v-if="sessionOf(t)" class="btn todo-go" @click="$emit('open', sessionOf(t)!)"><span :class="['dot', sessionOf(t)!.state]" />{{ sessionOf(t)!.state === 'done' ? 'Check result' : stateLabel(sessionOf(t)!, state.now) }}</button>
           <button v-else class="btn todo-go" :title="t.start ? 'Its session is closed. Start another one' : 'Start a session on it'" @click="$emit('start', t)">{{ t.start ? 'Start again' : 'Start session' }}</button>
         </template>
         <p v-if="failed?.id === t.id" class="err" role="alert">{{ failed.error }}</p>

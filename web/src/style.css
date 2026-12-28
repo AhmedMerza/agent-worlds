@@ -1050,7 +1050,7 @@ pre.diff{max-height:320px;overflow:auto}
 .up-name span{margin-inline-start:auto;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
 .up-name::after{content:"";flex:none;width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-3px) rotate(45deg);transition:transform .2s}
 .up-fold[aria-expanded="true"] .up-name::after{transform:rotate(225deg)}
-.up-bar{height:5px;border-radius:3px;background:var(--bg);overflow:hidden}
+.up-bar{height:5px;border-radius:3px;overflow:hidden}
 .up-bar i{display:block;height:100%;border-radius:3px;background:var(--muted)}
 .up-changes{list-style:none;margin:0;padding:0 14px 8px}
 .up-changes > li{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
