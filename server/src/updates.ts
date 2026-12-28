@@ -44,7 +44,7 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 export type Seen = {
   id: string; repo: string; repoName: string; branch: string | null; label: string | null; task: string | null; state: string;
   parent: string | null; tmux: { session: string | null } | null; direct: string | null;
-  /** The branch of another folder it wrote in, such as a worktree it made itself. */
+  /** The branch it committed to in another checkout, such as a worktree it made itself. */
   workBranch?: string | null;
 };
 /** Many sessions sit on these: a merge from one says nothing about the session. */
@@ -334,6 +334,13 @@ export class Merges {
     if (this.sites && this.sites.key === key && Date.now() - this.sites.at < REMOTES_MS) return this.sites.got;
     const got = (async () => {
       const sites = new Map<string, Site>(), projects = new Map<string, Set<string>>();
+      const names = new Map<string, Promise<string>>();
+      /** ~/.ssh/config can give a site another name (git@github.com-work:me/app), or its address on port 443. */
+      const realHost = (host: string) => {
+        if (!names.has(host)) names.set(host, this.run('ssh', ['-G', '--', host]).then((o) => String(o).match(/^hostname (\S+)$/m)?.[1].toLowerCase() ?? host, () => host)
+          .then((h) => ({ 'ssh.github.com': 'github.com', 'altssh.gitlab.com': 'gitlab.com' } as Record<string, string>)[h] ?? h));
+        return names.get(host)!;
+      };
       await Promise.all(repos.map(async (repo) => {
         const out = String(await this.run('git', ['-C', repo, 'remote', '-v']).catch(() => ''));
         const mine = new Set<string>();
@@ -341,10 +348,7 @@ export class Merges {
           let p = projectOf(url);
           if (!p) continue;
           let host = p.slice(0, p.indexOf('/'));
-          if (!host.includes('.')) { // a name from ~/.ssh/config, such as git@github-work:me/app
-            const real = String(await this.run('ssh', ['-G', host]).catch(() => '')).match(/^hostname (\S+)$/m)?.[1].toLowerCase();
-            if (real) { p = real + p.slice(host.length); host = real; }
-          }
+          if (!/^https?:/i.test(url)) { const real = await realHost(host); p = real + p.slice(host.length); host = real; }
           if (NEITHER.test(host)) continue;
           mine.add(p);
           if (!sites.has(host)) sites.set(host, { host, cli: cliFor(`https://${p}`), cwd: repo });

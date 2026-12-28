@@ -261,8 +261,8 @@ test('Merges: a picture on a branch with a slash in its name is found', async ()
 
 test('Merges: over 1,000 on GitHub are asked in halves; an ssh name is looked up; other sites are not asked', async () => {
   const { run, calls } = fakeRun((cli, args) => {
-    if (cli === 'git') return 'origin\tgit@hub-work:me/a.git (fetch)\nmirror\tgit@bitbucket.org:me/a.git (fetch)\n';
-    if (cli === 'ssh') return 'user git\nhostname github.com\n';
+    if (cli === 'git') return 'origin\tgit@github.com-work:me/a.git (fetch)\nmirror\thttps://bitbucket.org/me/a.git (fetch)\n';
+    if (cli === 'ssh') return 'user git\nhostname ssh.github.com\n';
     if (cli !== 'gh') return new Error('not asked');
     const [, from, to] = args.join(' ').match(/merged:(\S+)\.\.(\S+)/)!, whole = Date.parse(to) - Date.parse(from) > 9 * HOUR;
     return JSON.stringify({ data: { search: { issueCount: whole ? 1200 : 1, pageInfo: { hasNextPage: false }, nodes: [{ number: 1, title: 'x', url: `https://github.com/me/a/pull/${from}`, mergedAt: from, headRefName: 'b', body: '', repository: { nameWithOwner: 'me/a' } }] } } });
