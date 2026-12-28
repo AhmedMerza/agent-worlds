@@ -5,6 +5,7 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-28
+- **Jobs: what is running on this computer, and what waits.** A new page (**Jobs** in the header, or under More on a phone) lists the tests and builds in the shared `heavy` queue and the GitLab CI jobs running in containers here: how long each has run, which session started it, how many run at once and how many wait. It says when the queue is paused, and marks a job that has done next to no work for ten minutes as **Looks stuck**.
 - **Updating often no longer stops the worktree cleanup.** Each restart began a full hour's wait, so on a day of updates it never ran. It now first runs five minutes after a start, then an hour after each run ends, and logs each folder as it is settled instead of all at the end.
 - **A new phone layout: everything the wide screen does, within thumb reach.** A bar at the bottom (Chats, Rooms, +, Capture, More) replaces the tabs and the "⋯" menu. An open session has its chat, terminal, changes and details one tap apart, and "⋮" for catch up, rename, move, restart and end. **Needs you** in Chats answers requests without opening each chat, and chats can be searched. Tapping a session in Rooms opens it.
 - **On a phone, a session that ends while you have it open takes you back to the list.** The page used to put another session in its place, where your next message could have gone.

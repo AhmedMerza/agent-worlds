@@ -141,6 +141,16 @@ export type Route = 'this computer' | 'network' | 'fixed link' | 'public link'
 export type Browser = { device: string; first: number; last: number; ip: string; route: Route; via: string; agent: string; legacy?: true }
 /** An Android phone adb sees. state 'device' = ready; model = maker and model; control = tap and type allowed from the browser. */
 export type Phone = { serial: string; state: string; transport: 'usb' | 'wifi' | 'emulator'; name: string; model: string | null; android: string | null; battery: number | null; control: boolean }
+/** A job in this computer's shared queue. quietSince: it has done next to no work since then, long enough to look stuck. */
+export type LocalJob = { id: string; lane: 'test' | 'batch' | 'owner'; state: 'running' | 'waiting'; command: string; folder: string | null; pane: string | null; since: number; quietSince: number | null }
+/** A GitLab CI job running in a container here. limitMs: GitLab stops it after this long. */
+export type CiJob = { id: string; project: string; ref: string; url: string | null; since: number; limitMs: number | null }
+/** GET /api/jobs. queue null = no shared queue here; ci null = no container tool answered. */
+export type JobsInfo = {
+  at: number; load: number; cpus: number
+  queue: { pausedSince: number | null; lanes: { lane: LocalJob['lane']; used: number; cap: number; waiting: number }[]; jobs: LocalJob[] } | null
+  ci: CiJob[] | null
+}
 /** GET /api/devices: signed-in browsers (`you` = this one), every sign-in or failed try newest first, and phones. */
 export type DevicesInfo = {
   browsers: Browser[]

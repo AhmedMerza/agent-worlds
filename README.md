@@ -257,6 +257,19 @@ Code and Codex conversations; other agents open in their terminal.
 
 <img src="docs/media/phone.png" alt="Needs you on a phone: each request with Allow once and Deny, above the bottom bar" width="280">
 
+### Jobs on this computer
+
+**Jobs** (in the header, or under **More** on a phone) shows what runs on this computer now and what waits:
+how long each job has run, the session that started it (press its name to open it), how many run at once and
+how busy the computer is. Press a card to see only that kind. The page stops nothing itself: **Copy a request to stop it** on a stuck job gives you the words to send to any session.
+
+- **Tests and builds** come from a shared `heavy` queue, read from its lock folder (`$HEAVY_DIR`, default
+  `/tmp/heavy-slots`). While that folder holds a `PAUSE` file, the page says new jobs are paused and since when.
+  Without the folder this part is left out. Linux only.
+- **GitLab CI** jobs are the ones GitLab Runner runs in Podman or Docker containers here, with their time limit.
+- **Looks stuck** marks a queue job that used next to no CPU for ten minutes. A job that waits on another machine
+  or on a database in a container can look the same, so check before you stop it.
+
 ### Connect a phone or computer
 
 Press **Connect a device** in the header. Nothing is reachable from other devices until you turn it on:
