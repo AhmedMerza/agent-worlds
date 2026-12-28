@@ -15,6 +15,7 @@ import PhoneBar from './components/PhoneBar.vue'
 import PhoneSession from './components/PhoneSession.vue'
 import PhoneDialog from './components/PhoneDialog.vue'
 import DevicesPage from './components/DevicesPage.vue'
+import JobsPage from './components/JobsPage.vue'
 import PutInWorldDialog from './components/PutInWorldDialog.vue'
 import MoveSessionDialog from './components/MoveSessionDialog.vue'
 import RecentDialog from './components/RecentDialog.vue'
@@ -173,8 +174,8 @@ const numbers = computed<Record<string, number>>((prev) => {
 })
 const count = (st: string) => sessionList.value.filter((s) => s.state === st).length
 
-const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.devicesOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
-function closeDialogs() { help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
+const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.devicesOpen || ui.jobsOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
+function closeDialogs() { help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.jobsOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
 // Phone: a window is a page there, so it gets a history entry and Back closes it.
 const capture = ref<InstanceType<typeof CaptureDialog> | null>(null)
 let dialogEntry = false
@@ -266,6 +267,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
         <button v-if="notifySupported" class="hdr-btn toggle" :aria-pressed="prefs.notify" @click="onNotify"><i aria-hidden="true" />Notifications {{ prefs.notify ? 'on' : 'off' }}</button>
         <button class="hdr-btn" @click="ui.phoneOpen = true">Connect a device</button>
         <button class="hdr-btn" @click="ui.devicesOpen = true">Devices</button>
+        <button class="hdr-btn" title="Tests, builds and CI jobs running and waiting on this computer" @click="ui.jobsOpen = true">Jobs</button>
         <button class="hdr-btn" aria-label="Keyboard shortcuts" @click="help = true"><kbd>?</kbd> Shortcuts</button>
       </div>
     </header>
@@ -328,6 +330,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     <WorldsPanel v-if="ui.worldsOpen" ref="worldsPanel" @close="ui.worldsOpen = false" />
     <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" @devices="ui.phoneOpen = false; ui.devicesOpen = true" />
     <Transition :css="false" @leave="leaveOverlay"><DevicesPage v-if="ui.devicesOpen" @close="ui.devicesOpen = false" @connect="ui.devicesOpen = false; ui.phoneOpen = true" /></Transition>
+    <Transition :css="false" @leave="leaveOverlay"><JobsPage v-if="ui.jobsOpen" @close="ui.jobsOpen = false" /></Transition>
     <MoveSessionDialog v-if="ui.moveSession" :session-id="ui.moveSession" @close="ui.moveSession = null" />
     <PutInWorldDialog v-if="ui.putSession" :session-id="ui.putSession" @close="ui.putSession = null" @open-worlds="ui.worldsOpen = true" />
     <div v-if="ui.drag" class="drag-tag" :style="{ left: `${ui.drag.x}px`, top: `${ui.drag.y}px` }" aria-hidden="true">

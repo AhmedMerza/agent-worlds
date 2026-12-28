@@ -1,4 +1,5 @@
 import { WorktreeCleanup } from './worktree-cleanup.ts';
+import { Jobs } from './jobs.ts';
 import type { ForgeLookup } from './forge.ts';
 import { type SetupJob, type SetupStatus } from './worktree-setup.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -58,6 +59,8 @@ const TYPES: Record<string, string> = {
 const PUBLIC_RE = /^\/(manifest\.webmanifest|icon-[\w-]+\.png|apple-touch-icon\.png)$/;
 
 type Opts = {
+  /** What runs on this machine (the Jobs page); tests stub it. */
+  jobs?: Jobs;
   cleanupForge?: ForgeLookup;
   holdMs?: number; deps?: Partial<ConstructorParameters<typeof Store>[1]>; webDist?: string; spawnPty?: typeof spawnTmuxPty;
   home?: string; summarise?: Summarise; procRoot?: string; homes?: AgentHomes; tmuxPrefix?: string; resolveRepo?: ConstructorParameters<typeof Worlds>[2]; createSession?: typeof sys.createSession;
@@ -417,6 +420,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     onChange: (capture) => broadcast({ type: 'capture', capture }),
     onRemove: (id) => broadcast({ type: 'capture-removed', id }),
   });
+  const jobs = opts.jobs ?? new Jobs({ procRoot: opts.procRoot });
   const cleanup = new WorktreeCleanup({ home, repos: allRepos, disposable: () => cfg.disposableFiles ?? [], procRoot: opts.procRoot, forge: opts.cleanupForge,
     liveDirs: () => [...store.sessions.values()].map((s) => s.cwd)
       .concat([...runs.values()].filter((r) => ['running', 'waiting'].includes(r.status)).flatMap((r) => r.dir ? [r.dir] : [])),
@@ -1054,6 +1058,10 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (url.pathname === '/api/phone' && method === 'GET') {
       await refreshFunnel();
       return send(res, 200, { funnel: { installed: !!funnel.name || !!(opts.tailscale !== undefined ? opts.tailscale : findTailscale()), name: funnel.name, url: funnel.url(), enableUrl: funnel.enableUrl }, port: port(), addresses: addresses().map((a) => ({ ...a, allowed: cfg.listen.includes(a.address) })), firewall: await (opts.detectFirewall ?? detectFirewall)(), lanReached: access.entries.some((e) => e.route === 'network'), passwordSet: password.isSet(), cloudflared: !!cloudflared(), canInstall: !!opts.installCloudflared || !!cloudflaredAsset(), tunnel: tunnel.url });
+    }
+    if (url.pathname === '/api/jobs' && method === 'GET') {
+      try { return send(res, 200, await jobs.info()); }
+      catch (e) { console.error('[agent-worlds] job list failed', e); return send(res, 503, { error: 'Could not read the jobs on this computer.' }); }
     }
     if (url.pathname === '/api/devices' && method === 'GET') {
       const adb = phones.adb();
@@ -2031,6 +2039,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   let scanner: NodeJS.Timeout | null = null;
   let heartbeat: NodeJS.Timeout | null = null;
   let cleanupTimer: NodeJS.Timeout | null = null;
+  let jobsTimer: NodeJS.Timeout | null = null;
   let cleaning = false;
   const cleanupNow = async () => {
     if (cleaning || closing) return;
@@ -2046,6 +2055,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       await cleanup.reconcile();
       cleanupTimer = setInterval(() => { void cleanupNow(); }, 3600_000);
       cleanupTimer.unref();
+      jobsTimer = setInterval(() => { void jobs.watch().catch(() => {}); }, 60_000);
+      jobsTimer.unref();
       sweeper = setInterval(sweepNow, 15_000);
       sweeper.unref();
       interrupts = setInterval(() => { void refreshSetups(); void store.checkInterrupts(); void store.checkCodexPrompts(sys.capturePane); store.checkBusy(); void deliverMail(); }, 2_000);
@@ -2069,6 +2080,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     close(): Promise<void> {
       closing = true;
       if (sweeper) clearInterval(sweeper);
+      if (jobsTimer) clearInterval(jobsTimer);
       if (interrupts) clearInterval(interrupts);
       if (scanner) clearInterval(scanner);
       if (heartbeat) clearInterval(heartbeat);

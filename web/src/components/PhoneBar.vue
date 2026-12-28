@@ -32,6 +32,7 @@ const more = ref(false)
     <div class="ph-list">
       <button @click="close(); $emit('new-run')">New run<small>plan, build and review</small></button>
       <button @click="close(); ui.recentRepo = null; ui.recentOpen = true">Recent sessions</button>
+      <button @click="close(); ui.jobsOpen = true">Jobs<small>running and waiting here</small></button>
       <button @click="close(); ui.worldsOpen = true">Manage worlds<small>{{ state.worlds.length }}</small></button>
     </div>
     <h3>Devices</h3>

@@ -593,6 +593,14 @@ export function groupByFolder(list: HistorySession[]): FolderGroup[] {
   }
   return [...groups.values()]
 }
+/** How long something has taken: "38 min", "11 h 50 min", "2 d 3 h". */
+export function durationText(ms: number): string {
+  const min = Math.max(0, Math.floor(ms / 60000))
+  if (min < 1) return 'under 1 min'
+  if (min < 60) return `${min} min`
+  const h = Math.floor(min / 60)
+  return h < 24 ? `${h} h${min % 60 ? ` ${min % 60} min` : ''}` : `${Math.floor(h / 24)} d${h % 24 ? ` ${h % 24} h` : ''}`
+}
 export function ageText(ms: number, now: number): string {
   const min = Math.max(0, Math.floor((now - ms) / 60000))
   if (min < 1) return 'just now'
