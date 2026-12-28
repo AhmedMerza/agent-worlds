@@ -62,6 +62,8 @@ type Opts = {
   /** What runs on this machine (the Jobs page); tests stub it. */
   jobs?: Jobs;
   cleanupForge?: ForgeLookup;
+  /** Wait before the first worktree cleanup; tests shorten it. */
+  cleanupFirstMs?: number;
   holdMs?: number; deps?: Partial<ConstructorParameters<typeof Store>[1]>; webDist?: string; spawnPty?: typeof spawnTmuxPty;
   home?: string; summarise?: Summarise; procRoot?: string; homes?: AgentHomes; tmuxPrefix?: string; resolveRepo?: ConstructorParameters<typeof Worlds>[2]; createSession?: typeof sys.createSession;
   installed?: (bin: string) => boolean;
@@ -2045,7 +2047,12 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (cleaning || closing) return;
     cleaning = true;
     try {
-      for (const r of await cleanup.sweep()) if (r.removed || r.reason) console.warn(`[agent-worlds] worktree cleanup ${r.removed ? 'removed' : 'kept'}`, r.dir, r.reason ?? '');
+      let removed = 0, kept = 0;
+      await cleanup.sweep((r) => {
+        if (r.removed) removed++; else kept++;
+        console.warn(`[agent-worlds] worktree cleanup ${r.removed ? 'removed' : 'kept'}`, r.dir, r.reason ?? '');
+      });
+      console.warn(`[agent-worlds] worktree cleanup finished: ${removed} removed, ${kept} kept`);
     } catch (e) { console.error('[agent-worlds] worktree cleanup failed', e); }
     finally { cleaning = false; }
   };
@@ -2053,8 +2060,12 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     cleanup, server: servers[0], servers, store, insights: insights!, scan, deliverMail, sweep: sweepNow,
     async listen(): Promise<void> {
       await cleanup.reconcile();
-      cleanupTimer = setInterval(() => { void cleanupNow(); }, 3600_000);
-      cleanupTimer.unref();
+      // Soon after a start, then hourly: every update restarts the server, and a full hour's wait each time meant it never ran.
+      const cleanupIn = (ms: number) => {
+        cleanupTimer = setTimeout(() => { void cleanupNow().then(() => { if (!closing) cleanupIn(3600_000); }); }, ms);
+        cleanupTimer.unref();
+      };
+      cleanupIn(opts.cleanupFirstMs ?? 5 * 60_000);
       jobsTimer = setInterval(() => { void jobs.watch().catch(() => {}); }, 60_000);
       jobsTimer.unref();
       sweeper = setInterval(sweepNow, 15_000);
@@ -2084,7 +2095,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (interrupts) clearInterval(interrupts);
       if (scanner) clearInterval(scanner);
       if (heartbeat) clearInterval(heartbeat);
-      if (cleanupTimer) clearInterval(cleanupTimer);
+      if (cleanupTimer) clearTimeout(cleanupTimer);
       tunnel.stop();
       stopWatch?.();
       direct.killAll();
