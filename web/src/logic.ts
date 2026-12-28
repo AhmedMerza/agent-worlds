@@ -1,4 +1,4 @@
-import type { AgentId, Session, SessionState, World, RoomGroup, Card, Unmanaged, HistorySession, Review, PermissionMode, StepKind, Run, RunStep, Turn, ChangedFile } from './types'
+import type { AgentId, Session, SessionState, World, RoomGroup, Card, Unmanaged, HistorySession, Review, PermissionMode, StepKind, Run, RunStep, Turn, ChangedFile, Command } from './types'
 
 /** States that put a session in Needs you. A finished turn ('done') is not one: it goes to the lounge, its card stays in the chat. */
 export const NEEDS_YOU: SessionState[] = ['waiting', 'error']
@@ -648,11 +648,43 @@ export function chatRows(sessions: Session[]): ChatRow[] {
   const rest = sessions.filter((s) => !need.has(s)).sort((a, b) => b.updatedAt - a.updatedAt)
   return [...needs, ...rest].map((s) => ({
     s, needs: need.has(s), at: s.waitingSince ?? s.updatedAt,
-    preview: (s.card ? (s.busy?.kind === 'lead' ? 'To its lead: ' : '') + chatPreview(s.card) : '') || s.now || s.lastPrompt || s.task || '',
+    preview: plainUploads((s.card ? (s.busy?.kind === 'lead' ? 'To its lead: ' : '') + chatPreview(s.card) : '') || s.now || s.lastPrompt || s.task || ''),
   }))
 }
 /** The agents whose native transcript format the chat view understands. */
 export const hasChat = (s: Pick<Session, 'agent' | 'ghost'>): boolean => ['claude', 'codex'].includes(s.agent ?? 'claude') && !s.ghost
+
+export interface Upload { url: string; name: string; kind: 'image' | 'video' }
+const IMAGE = /^(png|jpe?g|gif|webp|avif|heic|heif)$/, VIDEO = /^(mp4|m4v|mov|webm|3gp)$/
+const UPLOAD = /(^|\s)\/\S*\/uploads\/(\d{13}-[0-9a-f]{8}\.([a-z0-9]{1,8}))(?=\s|$)/g
+const uploadKind = (ext: string): Upload['kind'] | null => (IMAGE.test(ext) ? 'image' : VIDEO.test(ext) ? 'video' : null)
+/** The message an agent gets: its text, then each attached file's path. A path never comes first, where "/" would make it a command. */
+export function withFiles(text: string, paths: string[]): string {
+  if (!paths.length) return text
+  // a command takes its arguments on its own line
+  return [text || 'Attached:', ...paths].join(/^[/$]\S/.test(text) ? ' ' : '\n')
+}
+/** The reverse, for showing a message: photos and videos you attached, taken out of its text. */
+export function splitUploads(message: string): { text: string; files: Upload[] } {
+  const files: Upload[] = []
+  const text = message.replace(UPLOAD, (all, gap: string, name: string, ext: string) => {
+    const kind = uploadKind(ext)
+    if (!kind) return all
+    files.push({ kind, name, url: `/api/uploads/${name}` })
+    return gap
+  }).trim()
+  return { text: files.length ? text.replace(/^Attached:$/, '') : text, files }
+}
+const plainUploads = (t: string): string => t.replace(UPLOAD, (all, gap: string, _n: string, ext: string) => { const k = uploadKind(ext); return k ? `${gap}[${k === 'image' ? 'photo' : 'video'}]` : all })
+
+/** What is being typed after "/" at the start of a message, or null once it is not a command name any more. */
+export const commandQuery = (text: string): string | null => text.match(/^\/(\S*)$/)?.[1].toLowerCase() ?? null
+/** Commands for a query: names starting with it, then names holding it, then descriptions; each in the server's order. */
+export function matchCommands(all: Command[], q: string): Command[] {
+  if (!q) return all
+  const rank = (c: Command) => { const n = c.name.slice(1).toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : c.description.toLowerCase().includes(q) ? 3 : 4 }
+  return all.map((c) => ({ c, r: rank(c) })).filter((x) => x.r < 4).sort((a, b) => a.r - b.r).map((x) => x.c)
+}
 
 export type ChatItem = { who: 'you' | 'claude'; text: string } | { who: 'steps'; lines: string[] }
 /** Folds each run of tool steps into one item, so a chat reads as messages with "6 steps" between them. */

@@ -126,6 +126,41 @@ test('a pasted file is saved privately and its path returned to type', async () 
   } finally { await app.close(); }
 });
 
+test('an attached photo or video is served back, by byte range too; nothing else from the folder is', async () => {
+  const { app, base, repo } = await boot();
+  const H = { 'x-aw-token': TOKEN };
+  try {
+    await app.store.handle({ ...ev.start, cwd: repo }, null);
+    const up = async (name: string) => (await (await fetch(`${base}/api/sessions/sess-1/upload?name=${name}`, { method: 'POST', headers: H, body: '0123456789' })).json() as { path: string }).path.split('/').at(-1);
+    const url = `${base}/api/uploads/${await up('clip.MP4')}`;
+    const all = await fetch(url, { headers: H });
+    assert.deepEqual([all.status, all.headers.get('content-type'), await all.text()], [200, 'video/mp4', '0123456789']);
+    const range = async (r: string) => { const x = await fetch(url, { headers: { ...H, range: r } }); return [x.status, x.headers.get('content-range'), await x.text()]; };
+    assert.deepEqual(await range('bytes=2-4'), [206, 'bytes 2-4/10', '234']);
+    assert.deepEqual(await range('bytes=7-'), [206, 'bytes 7-9/10', '789']);
+    assert.deepEqual(await range('bytes=-3'), [206, 'bytes 7-9/10', '789']);
+    assert.deepEqual(await range('bytes=20-'), [416, 'bytes */10', '']);
+    assert.equal((await fetch(url)).status, 401, 'signed-in browsers only');
+    assert.equal((await fetch(`${base}/api/uploads/${await up('page.html')}`, { headers: H })).status, 404, 'a page would run as ours');
+    assert.equal((await fetch(`${base}/api/uploads/${await up('x.svg')}`, { headers: H })).status, 404);
+    assert.equal((await fetch(`${base}/api/uploads/..%2Ftoken.png`, { headers: H })).status, 404);
+    assert.equal((await fetch(`${base}/api/uploads/1766900000000-00000000.png`, { headers: H })).status, 404, 'deleted meanwhile');
+  } finally { await app.close(); }
+});
+
+test('a phone video over 10 MB is taken; an empty file is not', async () => {
+  const { app, base, repo } = await boot();
+  const post = (body: Uint8Array<ArrayBuffer> | string) => fetch(`${base}/api/sessions/sess-1/upload?name=v.mp4`, { method: 'POST', headers: { 'x-aw-token': TOKEN }, body });
+  try {
+    await app.store.handle({ ...ev.start, cwd: repo }, null);
+    const r = await post(new Uint8Array(12 * 1024 * 1024));
+    assert.equal(r.status, 200);
+    const { statSync } = await import('node:fs');
+    assert.equal(statSync((await r.json() as { path: string }).path).size, 12 * 1024 * 1024);
+    assert.equal((await post('')).status, 400);
+  } finally { await app.close(); }
+});
+
 test('permission card target says what kind of thing is asked about', async () => {
   const { app } = await boot({}, { deps: { repoInfo: async (cwd: string) => ({ repo: cwd, branch: null, worktree: false, top: cwd }), branchOf: async () => null, tmuxSessionOf: async () => null, clientsConnected: () => false } });
   try {

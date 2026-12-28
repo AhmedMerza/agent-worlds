@@ -456,6 +456,43 @@ pre.diff{max-height:320px;overflow:auto}
 .chat-input textarea{flex:1;min-width:0;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:none;field-sizing:content;min-height:40px;max-height:30vh}
 .chat-input textarea:focus{outline:2px solid var(--ink);outline-offset:1px}
 .chat-input .btn{min-height:40px}
+.chat-input{position:relative;flex-wrap:wrap}
+.chat-input .tool{flex:none;width:44px;height:44px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1}
+.chat-input .btn,.chat-input textarea{min-height:44px}
+.chat-files{list-style:none;margin:0;padding:0;flex:1 0 100%;display:flex;gap:8px;overflow-x:auto;position:relative}
+.chat-wait{flex:1 0 100%;margin:0;font-size:13px;color:var(--muted)}
+.chat-file{flex:none;display:flex;align-items:stretch;max-width:min(300px,100%);background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.chat-file.failed{border-color:var(--err)}
+.chat-file .thumb{all:unset;box-sizing:border-box;flex:none;width:64px;height:64px;display:grid;place-items:center;background:var(--panel-2);color:var(--muted);cursor:zoom-in}
+.chat-file .thumb.still{cursor:default}
+.chat-file .thumb:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.chat-file .thumb :is(img,video){width:64px;height:64px;object-fit:cover;display:block}
+.chat-file .info{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:4px 4px 4px 10px;padding-inline:10px 4px;font-size:13px}
+.chat-file .info b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-file .info span{color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.chat-file.failed .info span{color:var(--err);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.chat-file .bar{height:4px;border-radius:2px;background:var(--panel-2);overflow:hidden}
+.chat-file .bar i{display:block;height:100%;background:var(--work);transform-origin:left;transition:transform .2s ease-out}
+.chat-file .bar i:dir(rtl){transform-origin:right}
+.chat-file .x{all:unset;box-sizing:border-box;flex:none;min-width:44px;display:grid;place-items:center;color:var(--muted);cursor:pointer;font-size:14px}
+.chat-file .x.retry{color:var(--ink);text-decoration:underline;padding-inline:6px}
+.chat-file .x:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:6px}
+@media (hover:hover){.chat-file .x:hover{color:var(--ink)}}
+.chat-cmds{position:absolute;inset-inline:10px;bottom:calc(100% + 6px);z-index:2;max-width:720px;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--muted);border-radius:10px;box-shadow:0 10px 30px #0009;overflow:hidden}
+.chat-cmds ul{list-style:none;margin:0;padding:4px;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+.chat-cmds li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;min-height:48px;align-content:center;padding:6px 10px;border-radius:6px;cursor:pointer}
+.chat-cmds li.on{background:var(--panel-2)}
+.chat-cmds li:active{background:var(--line)}
+.chat-cmds li b{font-family:var(--f-mono);font-weight:400;font-size:14px;overflow-wrap:anywhere}
+.chat-cmds li .from{font-size:12px;color:var(--muted);white-space:nowrap}
+.chat-cmds li .what{grid-column:1/-1;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-cmds p{margin:0;padding:12px 14px;font-size:14px;color:var(--muted)}
+.bubble.you .shot{all:unset;display:block;position:relative;cursor:zoom-in;border-radius:6px;overflow:hidden}
+.bubble.you .shot:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.bubble.you .shot img{display:block;width:100%;max-height:420px;object-fit:cover;object-position:top}
+.bubble.you .shot span{display:block;font-size:12.5px;color:var(--muted);padding-top:4px}
+.bubble.you video{display:block;width:100%;max-height:420px;border-radius:6px;background:#000}
+.bubble.you.media{width:min(360px,88%);display:flex;flex-direction:column;gap:8px}
 @media (max-width:999px){.chat{height:70vh}}
 @media (min-width:1000px){
   .main-col.chats-mode{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}

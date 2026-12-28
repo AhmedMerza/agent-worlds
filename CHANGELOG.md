@@ -4,6 +4,10 @@
 
 Newest first. Dates are commit dates.
 
+## 2026-12-28
+- **Attach photos and videos in a chat, from a phone too.** The paperclip beside the message box takes several at once, up to 500 MB each (a pasted or dropped file in the terminal too; it was 10 MB), with a preview and upload progress. The agent gets each file's path; your message in the chat shows the photo or video itself.
+- **"/" in a chat lists the commands you can pick**: the project's, the built-in ones, yours and your plugins' for Claude Code; built-in ones and skills (`$name`) for Codex. A command that answers in the terminal opens it. Unsent messages now stay with the chat you wrote them in.
+
 ## 2026-12-26
 - `worktreesDir` in `config.json` puts new worktrees in another folder, such as one on a second disk.
 - **The hourly cleanup removes far more finished worktrees.** Run notes that are committed in the repo no longer keep a folder, a folder whose agent moved to another branch or to none is no longer skipped, and a folder idle for three days goes once a remote holds its commits, merged or not. Uncommitted or unpushed work is still always kept. The server log now says which folders were removed.

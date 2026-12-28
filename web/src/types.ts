@@ -25,6 +25,9 @@ export interface Changes { dir: string; base: string; files: ChangedFile[]; more
 
 export interface PermissionTarget { type: 'command' | 'file' | 'url' | 'other'; value: string }
 
+/** One entry of the chat's "/" menu. `terminal`: its answer or picker shows only in the terminal. */
+export interface Command { name: string; description: string; from: 'project' | 'built-in' | 'yours' | 'plugin'; terminal?: boolean }
+
 export type Card =
   | { kind: 'permission'; requestId: string; tool: string; command: string | null; target?: PermissionTarget; input: unknown; risky: string | null; everywhere?: string | null; seenCount: number; live?: boolean; ambiguous?: boolean }
   | { kind: 'question'; requestId: string; questions: Question[]; live?: boolean }

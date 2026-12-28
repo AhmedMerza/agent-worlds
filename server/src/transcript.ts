@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises';
+import { UPLOAD_PATH } from './sys.ts';
 
 export type Entry = Record<string, any>;
 
@@ -133,6 +134,16 @@ export async function scanUsage(path: string, prev: UsageScan | undefined): Prom
 }
 
 export type Turn = { who: 'you' | 'claude' | 'step'; text: string };
+
+const sameMessage = (t: string) => t.replace(UPLOAD_PATH, (p) => (/\.(png|jpe?g|gif|webp)$/.test(p) ? '[Image]' : p)).replace(/\[Image #\d+\]/g, '[Image]').replace(/\s+/g, ' ').trim();
+/** Codex records an attached photo as "[Image #1]": put back the message as it was sent, so the chat can show the photo. */
+export function restoreUploads(turns: Turn[], sent: string[]): Turn[] {
+  if (!sent.length) return turns;
+  const by = new Map<string, string[]>();
+  for (const m of sent) { const k = sameMessage(m); by.set(k, [...(by.get(k) ?? []), m]); }
+  // newest first: the same words with another photo twice pair up in order, even when older ones are no longer known
+  return turns.toReversed().map((t) => (t.who === 'you' && t.text.includes('[Image #') ? { ...t, text: by.get(sameMessage(t.text))?.pop() ?? t.text } : t)).reverse();
+}
 
 const codexText = (content: unknown): string => Array.isArray(content)
   ? content.filter((c) => (c?.type === 'text' || c?.type === 'Text' || c?.type === 'input_text' || c?.type === 'output_text') && typeof c.text === 'string')

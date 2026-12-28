@@ -287,6 +287,18 @@ if (process.env.MOCK_CHURN) setInterval(() => {
 
 // ---- http ----
 const runs = new Map()
+const uploads = new Map()
+const commands = [
+  { name: '/deploy', description: 'Ship the current branch to staging and watch it', from: 'project' },
+  { name: '/compact', description: 'Summarise the conversation to free up context', from: 'built-in' },
+  { name: '/clear', description: 'Start a new conversation with empty context', from: 'built-in' },
+  { name: '/model', description: 'Choose the model', from: 'built-in', terminal: true },
+  { name: '/claim', description: 'Check whether a tracker issue is already taken, then claim, release, or hand it to review', from: 'yours' },
+  { name: '/commit', description: '', from: 'yours' },
+  { name: '/taqrir', description: 'اكتب تقريرا قصيرا عن العمل المنجز اليوم وما بقي منه، ثم أرسله إلى الفريق قبل نهاية الدوام', from: 'yours' },
+  { name: '/claude-md-management:revise-claude-md-with-learnings-from-this-session', description: 'Update CLAUDE.md with learnings from this session', from: 'plugin' },
+  ...Array.from({ length: 60 }, (_, i) => ({ name: `/skill-${i + 1}`, description: `Demo skill number ${i + 1}`, from: 'yours' })),
+]
 const readBody = (req) => new Promise((res) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => { try { res(JSON.parse(d || '{}')) } catch { res({}) } }) })
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const server = http.createServer(async (req, res) => {
@@ -348,6 +360,18 @@ const server = http.createServer(async (req, res) => {
     s.reportsTo = (await readBody(req)).reportsTo ?? null; upsert(s)
     return json(200, { ok: true })
   }
+  const um = url.pathname.match(/^\/api\/sessions\/[^/]+\/upload$/)
+  if (um && req.method === 'POST') {
+    const chunks = []; for await (const c of req) chunks.push(c)
+    const ext = (url.searchParams.get('name') ?? '').match(/\.[a-z0-9]+$/i)?.[0].toLowerCase() ?? ''
+    const name = `${Date.now()}-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}${ext}`
+    uploads.set(name, { type: req.headers['content-type'], body: Buffer.concat(chunks) })
+    return json(200, { path: `/home/demo/.config/agent-worlds/uploads/${name}` })
+  }
+  const upload = uploads.get(url.pathname.match(/^\/api\/uploads\/(.+)$/)?.[1])
+  if (upload) { res.writeHead(200, { 'Content-Type': upload.type }); return res.end(upload.body) }
+  const cmdm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/commands$/)
+  if (cmdm) return json(200, { commands: ['claude', undefined].includes(sessions.get(decodeURIComponent(cmdm[1]))?.agent) ? commands : [] })
   const hm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/history$/)
   if (hm && req.method === 'GET') {
     const s = sessions.get(decodeURIComponent(hm[1]))
