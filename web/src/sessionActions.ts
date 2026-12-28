@@ -4,7 +4,7 @@ import { endSession, renameSession, restartQueued, restartSession, showToast, st
 import type { Session } from './types'
 
 /** Restart, end and rename one session: the terminal's header and the phone's session menu share it. */
-export function useSessionActions(s: Ref<Session | null>) {
+export function useSessionActions(s: Ref<Session | null>, endStaysArmed = false) {
   /**
    * A fresh claude resumes this conversation and draws it from scratch: the fix for a wrecked screen.
    * Mid-turn the first click queues it for when the turn ends; a second click restarts now and stops the turn.
@@ -29,7 +29,7 @@ export function useSessionActions(s: Ref<Session | null>) {
   async function end(): Promise<boolean> {
     const cur = s.value
     if (!cur) return false
-    if (!endArmed.value) { endArmed.value = true; clearTimeout(endTimer); endTimer = setTimeout(() => { endArmed.value = false }, 6000); return false }
+    if (!endArmed.value) { endArmed.value = true; clearTimeout(endTimer); if (!endStaysArmed) endTimer = setTimeout(() => { endArmed.value = false }, 6000); return false }
     endArmed.value = false
     const r = await endSession(cur.id, true)
     const left = workers.value
@@ -50,5 +50,5 @@ export function useSessionActions(s: Ref<Session | null>) {
     if (!r.ok) showToast(`Could not rename: ${r.error}`)
   }
   watch(() => s.value?.id, () => { endArmed.value = false; renaming.value = null })
-  return { restartArmed, restart, endArmed, end, endLabel, renaming, renameIn, startRename, saveRename }
+  return { restartArmed, restart, workers, endArmed, end, endLabel, renaming, renameIn, startRename, saveRename }
 }

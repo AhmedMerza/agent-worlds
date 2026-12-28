@@ -908,6 +908,8 @@ pre.diff{max-height:320px;overflow:auto}
   .ph-needs .card{border:1px solid var(--line);border-inline-start:4px solid var(--tint);border-radius:10px;background:var(--panel);padding:14px}
   .ph-needs .card .btn{min-height:44px;font-size:15px}
   .ph-needs .card .actions{gap:10px}
+  /* A new card at the end must not pull the others along: the browser's own correction did when you were at the bottom. */
+  :root:has(.ph-needs){overflow-anchor:none}
   /* Beside "Always allow…" while that is folded; under it once it opens. */
   .ph-needs .card{position:relative}
   .ph-needs .card:has(details.scope){padding-bottom:10px}

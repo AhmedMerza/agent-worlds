@@ -17,7 +17,8 @@ const changes = computed(() => (s.value && !s.value.ghost ? changeSummary(s.valu
 const views = computed<[PhoneView, string][]>(() => s.value?.ghost ? [['details', 'Details']] : [['chat', 'Chat'], ['term', 'Terminal'], ['changes', 'Changes'], ['details', 'Details']])
 const at = computed(() => Math.max(0, views.value.findIndex(([v]) => v === ui.phoneView)))
 const menu = ref(false)
-const { restartArmed, restart, endArmed, end, endLabel, renaming, renameIn, startRename, saveRename } = useSessionActions(s)
+// Asked in a menu, End waits for its second tap until the menu closes: a silent time-out there looked like a tap that did nothing.
+const { restartArmed, restart, workers, endArmed, end, endLabel, renaming, renameIn, startRename, saveRename } = useSessionActions(s, true)
 function closeMenu() { menu.value = false; endArmed.value = false; renaming.value = null }
 async function onEnd() { if (await end()) emit('back') }
 function catchUp(close: () => void) { requestCatchup(s.value!.id); ui.phoneView = 'details'; close() }
@@ -55,7 +56,7 @@ function catchUp(close: () => void) { requestCatchup(s.value!.id); ui.phoneView 
       <h3>Control</h3>
       <div class="ph-list">
         <button v-if="(s.agent ?? 'claude') === 'claude'" @click="restart">{{ !restartArmed ? 'Restart Claude' : s.state === 'working' ? 'Restart now (stops the turn)' : 'Restart now' }}<small v-if="!restartArmed">same conversation</small></button>
-        <button :class="['bad', { armed: endArmed }]" @click="onEnd">{{ endLabel }}</button>
+        <button :class="['bad', { armed: endArmed }]" @click="onEnd">{{ endLabel }}<small v-if="workers">{{ workers }} worker{{ workers === 1 ? ' keeps' : 's keep' }} running</small></button>
       </div>
     </template>
   </PhoneSheet>
