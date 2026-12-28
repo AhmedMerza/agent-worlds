@@ -95,11 +95,18 @@ test('AccessLog: each browser has its own secret; signing one out leaves the oth
 });
 
 /** A fake adb (shell script) and a fake phone-side server on a local port: records what the server ran and received. */
-async function fakePhone(home: string) {
+async function fakePhone(home: string, crashesOnInterval = false) {
   const sockets: Socket[] = [];
   const received: Buffer[] = [];
   const tcp = createServer((s) => {
     sockets.push(s);
+    if (crashesOnInterval) {
+      const lines = readFileSync(log, 'utf8').split('\n');
+      const runs = lines.filter((l) => l.includes('CLASSPATH='));
+      if (runs.length < lines.filter((l) => l.includes(' forward tcp:0 ')).length) return void s.destroy(); // not listening yet
+      // A crashing encoder: the phone answers with its name and codec, then dies before any picture.
+      return void (runs.at(-1)!.includes('i-frame-interval') ? s.end(phoneStream('Pixel Test').subarray(0, 69)) : s.write(phoneStream('Pixel Test')));
+    }
     if (sockets.length === 1) s.write(phoneStream('Pixel Test'));
     else s.on('data', (b: Buffer) => received.push(b));
   });
@@ -114,7 +121,7 @@ case "$*" in
   *" shell settings get"*) printf 'Pixel Test\\n\\nGoogle\\nPixel\\n16\\n  level: 50\\n' ;;
   *" forward tcp:0 "*) echo ${port} ;;
   *" exec-out screencap -p") printf 'PNGDATA' ;;
-  *" shell CLASSPATH="*) exec sleep 30 ;;
+${crashesOnInterval ? `  *" shell CLASSPATH="*i-frame-interval*) sleep 0.3; exit 134 ;;\n` : ''}  *" shell CLASSPATH="*) exec sleep 30 ;;
 esac
 `);
   chmodSync(adb, 0o755);
@@ -346,6 +353,25 @@ test('Devices: phones, screenshot, and a live screen whose control is off until 
     await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 3, 'all three earlier runs removed their adb forward');
     second.ws.close();
     await until(() => (readFileSync(phone.log, 'utf8').match(/forward --remove/g) ?? []).length >= 4, 'and the last one too');
+  } finally { phone.close(); await app.close(); }
+});
+
+test('Devices: a phone whose encoder crashes on the key frame interval is retried without it, and remembered', async () => {
+  const home = tmp();
+  const phone = await fakePhone(home, true);
+  const app = startServer({ ...parseConfig({}), port: 0 }, TOKEN, { home, procRoot: join(home, 'none'), phoneAddresses: () => [], adb: phone.adb, scrcpyServer: phone.jar });
+  await app.listen();
+  const port = (app.server.address() as { port: number }).port;
+  const runs = () => readFileSync(phone.log, 'utf8').split('\n').filter((l) => l.includes('CLASSPATH=')).map((l) => l.includes('i-frame-interval'));
+  const picture = (m: string | Buffer) => typeof m !== 'string' && m[0] === 2;
+  try {
+    for (const expected of [[true, false], [true, false, false]]) {
+      const view = await open(`ws://127.0.0.1:${port}/screen?serial=emulator-5554`, { 'x-aw-token': TOKEN, origin: `http://127.0.0.1:${port}` });
+      await until(() => view.msgs.some(picture), 'a picture arrives');
+      assert.ok(!view.msgs.some((m) => typeof m === 'string' && JSON.parse(m).type === 'error'), 'no error shown');
+      assert.deepEqual(runs(), expected, 'asked once, then never again for this phone');
+      view.ws.close(); await view.closed;
+    }
   } finally { phone.close(); await app.close(); }
 });
 
