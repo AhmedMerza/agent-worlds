@@ -110,6 +110,7 @@ async function signOutAllOthers() {
                   <svg class="dev-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2" /><path d="M11 18.5h2" /></svg>
                   <span class="dev-main">
                     <b>{{ p.name }}</b>
+                    <span v-if="p.model && p.model !== p.name" class="soon">{{ p.model }}</span>
                     <span class="soon">{{ [transport(p), p.android && `Android ${p.android}`].filter(Boolean).join(' · ') }}<template v-if="p.control"> · tap and type on</template></span>
                     <span v-if="phoneState(p)" class="warn-line">{{ phoneState(p) }}</span>
                   </span>
