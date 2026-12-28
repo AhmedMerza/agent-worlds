@@ -31,7 +31,7 @@ function mockJobs() {
     job('2', 'test', 'running', 12, 'php artisan test tests/Feature/Admin/InvoiceTest.php'),
     job('3', 'test', 'running', 0, 'npm test -- src/foo.spec.ts', { folder: null }),
     job('4', 'batch', 'running', 26, 'bash scripts/test-database.sh --colors=never tests/Feature/ImportOldOrdersTest.php tests/Feature/ImportTwiceTest.php tests/Feature/AVeryLongTestClassNameWithoutAnySpacesThatStillHasToFitOnASmallPhoneTest.php', { folder: '/work/aw-one-task-worker-with-a-really-long-folder-name-for-the-shop-7ddc' }),
-    ...Array.from({ length: 23 }, (_, i) => job(`w${i}`, i % 3 ? 'test' : 'batch', 'waiting', 37 - i, `php artisan test tests/Feature/Module${i}Test.php`)),
+    ...Array.from({ length: 23 }, (_, i) => job(`w${i}`, i % 3 ? 'test' : 'batch', 'waiting', 37 - i, i % 3 ? `php artisan test tests/Feature/Module${i}Test.php` : `scripts/build-app.sh --module ${i}`)),
   ].filter((j) => process.env.MOCK_JOBS !== 'calm' || j.id === '2')
   const lane = (l, cap) => ({ lane: l, cap, used: jobs.filter((j) => j.lane === l && j.state === 'running').length, waiting: jobs.filter((j) => j.lane === l && j.state === 'waiting').length })
   const ci = Array.from({ length: 7 }, (_, i) => ({ id: String(119173 + i), project: i ? 'shop/back-office' : 'a-group/with-a-long-subgroup-name/and-a-project-with-a-long-name', ref: i % 2 ? 'master' : 'refs/merge-requests/1123/head', url: 'https://gitlab.example.com/shop/back-office/-/jobs/1', since: now() - (35 - i * 5) * MIN, limitMs: i === 6 ? null : 40 * MIN }))

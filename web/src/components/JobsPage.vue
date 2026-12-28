@@ -63,7 +63,7 @@ function openSession(id: string) {
 /** Words to send to any session: this page itself stops nothing. */
 async function copyRequest(j: LocalJob) {
   const text = `A job on this computer looks stuck. It has run for ${ago(j.since)} and done almost no work for ${ago(j.quietSince!)}. Check that it is really stuck, and if so stop only this job: process ${j.id}, in ${j.folder ?? 'an unknown folder'}, command: ${j.command}`
-  showToast(await copyText(text) ? 'Copied. Paste it in a chat and send it.' : 'Could not copy. Ask a session to check process ' + j.id + '.')
+  showToast(await copyText(text) ? 'Copied. Send it in a chat that is not waiting for your answer.' : 'Could not copy. Ask a session to check process ' + j.id + '.')
 }
 function toggle(id: string) { const s = new Set(opened.value); if (!s.delete(id)) s.add(id); opened.value = s }
 </script>
@@ -80,7 +80,7 @@ function toggle(id: string) { const s = new Set(opened.value); if (!s.delete(id)
     <div v-if="info" class="jobs-body">
       <div v-if="info.queue?.pausedSince || stuck" class="jobs-notes" role="status">
         <p v-if="info.queue?.pausedSince"><b>New tests and builds are paused</b> since {{ clock(info.queue.pausedSince) }}, usually because this computer is too busy. Running jobs go on.</p>
-        <p v-if="stuck"><b>{{ stuck === 1 ? '1 job looks stuck' : `${stuck} jobs look stuck` }}</b> and {{ stuck === 1 ? 'takes' : 'take' }} a place that waiting jobs need. Press <b>Copy a request</b> on it, then paste that in any chat.</p>
+        <p v-if="stuck"><b>{{ stuck === 1 ? '1 job looks stuck' : `${stuck} jobs look stuck` }}</b> and {{ stuck === 1 ? 'takes' : 'take' }} a place that waiting jobs need. Press <b>Copy a request</b> on it and send that in a chat that is not waiting for your answer. The job leaves this list once it has stopped.</p>
       </div>
       <div class="job-cards">
         <button v-for="(c, i) in cards" :key="c.key" class="job-card" :aria-pressed="only === c.key" :data-index="i" @click="only = only === c.key ? null : c.key">
