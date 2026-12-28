@@ -1,5 +1,5 @@
 import { reactive, computed, ref, watch, markRaw } from 'vue'
-import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture } from './types'
+import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
 import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, teamRolesOf, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
@@ -230,6 +230,25 @@ export const retryCapture = (id: string) => api<{ capture: Capture }>('POST', `$
 export const deleteCapture = (id: string) => api<unknown>('DELETE', cap(id))
 export const captureTranscript = (id: string) => api<{ transcript: string | null }>('GET', `${cap(id)}/transcript`)
 export const uploadFile = (id: string, f: File) => api<{ path: string }>('POST', `${base(id)}/upload?name=${encodeURIComponent(f.name)}`, f)
+/** The same upload with its progress (fetch reports none): a phone video takes minutes on a slow link. `cancel` settles it as failed. */
+export function uploadWithProgress(id: string, f: File, onProgress: (pct: number) => void): { done: Promise<ApiResult<{ path: string }>>; cancel: () => void } {
+  const x = new XMLHttpRequest()
+  const done = new Promise<ApiResult<{ path: string }>>((ok) => {
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.floor((e.loaded / e.total) * 100)) }
+    x.onload = () => {
+      let data: unknown = null
+      try { data = JSON.parse(x.responseText) } catch { /* a proxy's own page */ }
+      ok(x.status === 200 ? { ok: true, data: data as { path: string } } : { ok: false, error: x.status === 413 && !data ? 'too large for this connection' : errorText(x.status, data) })
+    }
+    x.onerror = () => ok({ ok: false, error: 'the connection dropped' })
+    x.onabort = () => ok({ ok: false, error: 'cancelled' })
+    x.open('POST', `${base(id)}/upload?name=${encodeURIComponent(f.name)}`)
+    x.setRequestHeader('Content-Type', f.type || 'application/octet-stream')
+    x.send(f)
+  })
+  return { done, cancel: () => x.abort() }
+}
+export const sessionCommands = (id: string) => api<{ commands: Command[] }>('GET', `${base(id)}/commands`)
 /** Quits its agent and closes its terminal; `force` once you said yes to cutting a turn short. */
 export const endSession = (id: string, force = false) => api<unknown>('POST', `${base(id)}/end`, { force })
 /** Leads whose workers are unfolded, in Chats and in the rooms' session lists. */

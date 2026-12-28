@@ -134,6 +134,8 @@ let unmanaged = process.env.MOCK_EMPTY ? [] : [
   ...Array.from({ length: Number(process.env.MOCK_GHOSTS ?? 9) }, (_, i) => ({ pid: 6000 + i, cwd: `/work/other-${i}`, repo: null, worldId: null, sessionId: null, inTmux: i % 2 === 0, since: now() - (i + 1) * MIN })),
   { pid: 5230, cwd: '/work/repo-m', repo: null, worldId: null, sessionId: null, inTmux: true, since: now() - 3 * MIN },
 ]
+/** What was sent to each session, and its replies. */
+const said = new Map()
 const history = [
   { sessionId: 'sess-k', cwd: '/work/repo-k', repo: '/work/repo-k', worldId: 'web', lastPrompt: 'Refactor the checkout form validation', lastActivity: now() - 12 * MIN, running: true, managed: false },
   { sessionId: 'sess-codex', agent: 'codex', cwd: '/work/repo-j', repo: '/work/repo-j', worldId: 'tools', lastPrompt: 'Review the deployment scripts', lastActivity: now() - 45 * MIN, running: false, managed: false },
@@ -287,6 +289,18 @@ if (process.env.MOCK_CHURN) setInterval(() => {
 
 // ---- http ----
 const runs = new Map()
+const uploads = new Map()
+const commands = [
+  { name: '/deploy', description: 'Ship the current branch to staging and watch it', from: 'project' },
+  { name: '/compact', description: 'Summarise the conversation to free up context', from: 'built-in' },
+  { name: '/clear', description: 'Start a new conversation with empty context', from: 'built-in' },
+  { name: '/model', description: 'Choose the model', from: 'built-in', terminal: true },
+  { name: '/claim', description: 'Check whether a tracker issue is already taken, then claim, release, or hand it to review', from: 'yours' },
+  { name: '/commit', description: '', from: 'yours' },
+  { name: '/taqrir', description: 'اكتب تقريرا قصيرا عن العمل المنجز اليوم وما بقي منه، ثم أرسله إلى الفريق قبل نهاية الدوام', from: 'yours' },
+  { name: '/claude-md-management:revise-claude-md-with-learnings-from-this-session', description: 'Update CLAUDE.md with learnings from this session', from: 'plugin' },
+  ...Array.from({ length: 60 }, (_, i) => ({ name: `/skill-${i + 1}`, description: `Demo skill number ${i + 1}`, from: 'yours' })),
+]
 const readBody = (req) => new Promise((res) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => { try { res(JSON.parse(d || '{}')) } catch { res({}) } }) })
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const server = http.createServer(async (req, res) => {
@@ -348,6 +362,18 @@ const server = http.createServer(async (req, res) => {
     s.reportsTo = (await readBody(req)).reportsTo ?? null; upsert(s)
     return json(200, { ok: true })
   }
+  const um = url.pathname.match(/^\/api\/sessions\/[^/]+\/upload$/)
+  if (um && req.method === 'POST') {
+    const chunks = []; for await (const c of req) chunks.push(c)
+    const ext = (url.searchParams.get('name') ?? '').match(/\.[a-z0-9]+$/i)?.[0].toLowerCase() ?? ''
+    const name = `${Date.now()}-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}${ext}`
+    uploads.set(name, { type: req.headers['content-type'], body: Buffer.concat(chunks) })
+    return json(200, { path: `/home/demo/.config/agent-worlds/uploads/${name}` })
+  }
+  const upload = uploads.get(url.pathname.match(/^\/api\/uploads\/(.+)$/)?.[1])
+  if (upload) { res.writeHead(200, { 'Content-Type': upload.type }); return res.end(upload.body) }
+  const cmdm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/commands$/)
+  if (cmdm) return json(200, { commands: ['claude', undefined].includes(sessions.get(decodeURIComponent(cmdm[1]))?.agent) ? commands : [] })
   const hm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/history$/)
   if (hm && req.method === 'GET') {
     const s = sessions.get(decodeURIComponent(hm[1]))
@@ -363,6 +389,7 @@ const server = http.createServer(async (req, res) => {
       { who: 'step', text: 'Edit: src/checkout.ts' },
       { who: 'step', text: 'Bash: npm test -- checkout' },
       { who: 'claude', text: 'Done. All 14 checkout tests pass.\n\n- moved `round()` after tax\n- added a test for a 3-item cart with a coupon' },
+      ...(said.get(s.id) ?? []),
     ] })
   }
   // Phone: one made-up LAN address, no Tailscale; the QR link points nowhere real.
@@ -497,7 +524,14 @@ const server = http.createServer(async (req, res) => {
     } else if (m[2] === 'ack') {
       Object.assign(s, { state: 'idle', waitingSince: null, card: null, now: 'Ready for a new task' }); upsert(s)
     } else if (s.card?.kind === 'asking') { resume(s, 'Continuing with your reply') }
-    else { s.log.push({ t: now(), text: `Input: ${body.text}` }); upsert(s) }
+    else if (!s.tmux) return json(409, { error: 'session is not running in tmux' })
+    else {
+      s.log.push({ t: now(), text: `Input: ${body.text}` }); upsert(s)
+      // like a real agent: it reads the message a little later, then answers
+      const say = (who, text) => { said.set(s.id, [...(said.get(s.id) ?? []), { who, text }]); upsert(s) }
+      setTimeout(() => say('you', body.text), 4000)
+      setTimeout(() => say('claude', body.text.startsWith('/') ? `Ran \`${body.text.split(' ')[0]}\`. (demo reply)` : 'I have your message and will work on it. (demo reply)'), 7000)
+    }
     return json(200, { ok: true })
   }
   // static dist (SPA)

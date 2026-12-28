@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises';
+import { UPLOAD_PATH } from './sys.ts';
 
 export type Entry = Record<string, any>;
 
@@ -43,12 +44,15 @@ const textOf = (content: unknown): string => {
   return content.filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
 };
 
+/** Claude wraps text that arrives in one go in these tags (your own words too, when the chat types several lines). */
+const unwrapPaste = (t: string) => t.replace(/<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g, '$2').trim();
+
 /** A prompt the person typed (not a tool result, slash-command echo or injected meta message). */
 export function userPrompt(e: Entry): string | null {
   if (e.type !== 'user' || e.isMeta || e.message?.role !== 'user') return null;
   const t = textOf(e.message.content).trim();
-  if (!t || t.startsWith('<') || t.startsWith('[Request interrupted')) return null;
-  return t;
+  if (!t || (t.startsWith('<') && !t.startsWith('<pasted_content ')) || t.startsWith('[Request interrupted')) return null;
+  return unwrapPaste(t) || null;
 }
 
 /**
@@ -134,6 +138,16 @@ export async function scanUsage(path: string, prev: UsageScan | undefined): Prom
 
 export type Turn = { who: 'you' | 'claude' | 'step'; text: string };
 
+const sameMessage = (t: string) => t.replace(UPLOAD_PATH, (p) => (/\.(png|jpe?g|gif|webp)$/.test(p) ? '[Image]' : p)).replace(/\[Image #\d+\]/g, '[Image]').replace(/\s+/g, ' ').trim();
+/** Codex records an attached photo as "[Image #1]": put back the message as it was sent, so the chat can show the photo. */
+export function restoreUploads(turns: Turn[], sent: string[]): Turn[] {
+  if (!sent.length) return turns;
+  const by = new Map<string, string[]>();
+  for (const m of sent) { const k = sameMessage(m); by.set(k, [...(by.get(k) ?? []), m]); }
+  // newest first: the same words with another photo twice pair up in order, even when older ones are no longer known
+  return turns.toReversed().map((t) => (t.who === 'you' && t.text.includes('[Image #') ? { ...t, text: by.get(sameMessage(t.text))?.pop() ?? t.text } : t)).reverse();
+}
+
 const codexText = (content: unknown): string => Array.isArray(content)
   ? content.filter((c) => (c?.type === 'text' || c?.type === 'Text' || c?.type === 'input_text' || c?.type === 'output_text') && typeof c.text === 'string')
     .map((c) => c.text).join('\n').trim()
@@ -196,11 +210,19 @@ export function slashCommand(e: Entry): string | null {
   return args ? `${name} ${args}` : name;
 }
 
+/** A message you sent while Claude was working. It is recorded only as an attachment, never as a prompt of its own; the same
+ *  record also carries notes from other agents and finished background tasks, which are not yours. */
+function queuedPrompt(e: Entry): string | null {
+  const a = e.type === 'attachment' ? e.attachment : null;
+  if (a?.type !== 'queued_command' || a.commandMode !== 'prompt' || a.isMeta || (a.origin && a.origin.kind !== 'human')) return null;
+  return unwrapPaste(textOf(a.prompt)) || null;
+}
+
 /** The conversation as turns, oldest first: what you typed, what Claude wrote, and one line per tool step. */
 export function conversation(entries: Entry[]): Turn[] {
   const turns: Turn[] = [];
   for (const e of entries) {
-    const p = userPrompt(e) ?? slashCommand(e);
+    const p = userPrompt(e) ?? slashCommand(e) ?? queuedPrompt(e);
     if (p) { turns.push({ who: 'you', text: p }); continue; }
     if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) continue;
     for (const c of e.message.content) {

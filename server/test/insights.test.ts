@@ -85,6 +85,11 @@ test('transcript: first real prompt, context from the last usage, excerpt', asyn
   assert.equal(slashCommand({ ...cmd('<command-name>/x</command-name>'), isMeta: true }), null, 'meta entries are not yours');
   assert.equal(slashCommand(cmd('see <command-name>/x</command-name>')), null, 'only an entry that is the command, not text quoting one');
   assert.deepEqual(conversation([cmd('<command-message>c</command-message><command-name>/commit</command-name>')]), [{ who: 'you', text: '/commit' }], 'the chat shows it as your turn');
+  const queued = (a: object) => ({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'also fix the footer', origin: { kind: 'human' }, ...a } }) as any;
+  assert.deepEqual(conversation([queued({}), queued({ prompt: [{ type: 'text', text: 'and this' }] })]), [{ who: 'you', text: 'also fix the footer' }, { who: 'you', text: 'and this' }], 'a message sent while Claude works is yours too');
+  assert.deepEqual(conversation([queued({ origin: { kind: 'peer' }, isMeta: true }), queued({ origin: { kind: 'peer' } }), queued({ commandMode: 'task-notification' })]), [], 'notes from other agents and finished tasks are not');
+  const paste = '<pasted_content id="1a2b">\nlook\n/u/uploads/1-a.png\n</pasted_content id="1a2b">';
+  assert.deepEqual(conversation([cmd(paste), queued({ prompt: `see ${paste}` })]), [{ who: 'you', text: 'look\n/u/uploads/1-a.png' }, { who: 'you', text: 'see look\n/u/uploads/1-a.png' }], 'text Claude marks as pasted shows as you sent it');
   assert.ok(excerpt(all, 40).length <= 40, 'excerpt respects the cap, newest kept');
   const big = transcript(tmp(), { input_tokens: 1, cache_read_input_tokens: 300_000, cache_creation_input_tokens: 0 });
   assert.deepEqual(contextOf(await readTail(big, 1 << 20), null, 200_000), { used: 300_001, limit: 1_000_000, pct: 30 }, 'usage past the configured window proves a bigger one');

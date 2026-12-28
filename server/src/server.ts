@@ -3,11 +3,12 @@ import type { ForgeLookup } from './forge.ts';
 import { type SetupJob, type SetupStatus } from './worktree-setup.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
-import { readFile, stat, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { listCommands } from './commands.ts';
 import { homeDir, MAX_SPAWNED, newToken, type Config } from './config.ts';
 import { Store, workerLabel, type Session } from './store.ts';
 import { AGENTS, MODEL_FLAG, defaultAgent, installed as onPath, isAgent, isModelId, parseSpawnAgents, type AgentId, type Provider, type SpawnAgents } from './agents.ts';
@@ -25,8 +26,8 @@ import { Phones, Screen, findAdb, scrcpyServer, control, ACTION, KEY, type Video
 import { Password, LoginLimiter, Tunnel, Funnel, type AccessEntry, AccessLog, findCloudflared, findTailscale, installCloudflared, cloudflaredAsset } from './remote.ts';
 import { history, kimiHistory, kimiSessionDir, kimiState, kimiLastPrompt, codexHistory, codexSession, codexModels, findTranscript, inRepo, scanClaude, scanAgents, transcriptSummary, codexTurn, codexFullAccess, geminiLastPrompt, SESSION_ID_RE, type AgentProc, type AgentHomes } from './history.ts';
 import { writeHandoff } from './handoff.ts';
-import { readHead, readTail, conversation, codexConversation, midTurn, lastReply } from './transcript.ts';
-import { chmodSync, existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, rmSync } from 'node:fs';
+import { readHead, readTail, conversation, codexConversation, restoreUploads, midTurn, lastReply } from './transcript.ts';
+import { chmodSync, createReadStream, existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { watchCode, prepareRestart } from './update.ts';
 import { containPtyErrors, Direct, type PtyLike } from './direct.ts';
@@ -40,6 +41,13 @@ import { fileIssue as ghGlabFileIssue } from './issues.ts';
 /** How long a PermissionRequest is held for the GUI. Must stay below the hook `timeout` (3600 s) printed by `hooks --print`. */
 export const HOLD_MS = 3540_000;
 const MAX_BODY = 10 * 1024 * 1024;
+/** A file attached to a chat: phone videos run to hundreds of MB. */
+const MAX_UPLOAD = 500 * 1024 * 1024;
+/** Attachments the chat shows. No SVG: it can carry scripts. */
+const MEDIA: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.heic': 'image/heic', '.heif': 'image/heif',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.3gp': 'video/3gpp',
+};
 const WEB_DIST = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../web/dist');
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -102,6 +110,24 @@ function send(res: ServerResponse, status: number, body: unknown) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   res.writeHead(status, { 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'cache-control': 'no-store' });
   res.end(text);
+}
+
+/** Streams a file, honouring one byte range: phones only play a video whose server does. */
+async function sendMedia(req: IncomingMessage, res: ServerResponse, file: string, type: string) {
+  const size = await stat(file).then((f) => f.size, () => null);
+  if (size === null) return send(res, 404, { error: 'that file is no longer here' });
+  const m = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0, end = size - 1;
+  if (m && (m[1] || m[2])) {
+    start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    if (m[1] && m[2]) end = Math.min(end, Number(m[2]));
+    if (start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+    res.setHeader('content-range', `bytes ${start}-${end}/${size}`);
+  }
+  res.writeHead(res.hasHeader('content-range') ? 206 : 200, { 'content-type': type, 'content-length': end - start + 1, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+  const body = createReadStream(file, { start, end }).on('error', () => res.destroy());
+  res.on('close', () => body.destroy()); // skipped ahead or left: stop reading
+  body.pipe(res);
 }
 
 const BAD_TOKEN_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Worlds: link not valid</title>
@@ -204,6 +230,9 @@ const withUploadTimeout = <T extends { requestTimeout: number }>(srv: T): T => {
 
 export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const home = opts.home ?? homeDir();
+  const uploads = join(home, 'uploads');
+  // ponytail: kept in memory, so after a server restart older photos in a Codex chat read "[Image #1]"
+  const sentUploads = new Map<string, string[]>();
   const hasBin = opts.installed ?? onPath;
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const ptys = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -1279,20 +1308,23 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     const um = url.pathname.match(/^\/api\/sessions\/([^/]+)\/upload$/);
     if (um && method === 'POST') {
       if (!store.sessions.get(decodeURIComponent(um[1]))) return send(res, 404, { error: 'no such session' });
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const c of req as AsyncIterable<Buffer>) {
-        size += c.length;
-        if (size > MAX_BODY) return send(res, 413, { error: 'file too large (10 MB at most)' });
-        chunks.push(c);
-      }
-      if (!size) return send(res, 400, { error: 'empty file' });
+      if (Number(req.headers['content-length']) > MAX_UPLOAD) return send(res, 413, { error: 'file too large (500 MB at most)' });
       const ext = extname(url.searchParams.get('name') ?? '').toLowerCase();
-      const dir = join(opts.home ?? homeDir(), 'uploads');
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const path = join(dir, `${Date.now()}-${randomBytes(4).toString('hex')}${/^\.[a-z0-9]{1,8}$/.test(ext) ? ext : ''}`);
-      await writeFile(path, Buffer.concat(chunks), { mode: 0o600 });
+      const path = join(uploads, `${Date.now()}-${randomBytes(4).toString('hex')}${/^\.[a-z0-9]{1,8}$/.test(ext) ? ext : ''}`);
+      const size = await saveStream(req as AsyncIterable<Buffer>, path, MAX_UPLOAD);
+      if (size === 'too-big') return send(res, 413, { error: 'file too large (500 MB at most)' });
+      if (!size) { rmSync(path, { force: true }); return send(res, 400, { error: 'empty file' }); }
       return send(res, 200, { path });
+    }
+    // An attached photo or video, shown in the chat. Only names we made and media types: an uploaded page must not run here.
+    const fm = url.pathname.match(/^\/api\/uploads\/(\d+-[0-9a-f]{8}(\.[a-z0-9]+))$/);
+    if (fm && MEDIA[fm[2]] && method === 'GET') return sendMedia(req, res, join(uploads, fm[1]), MEDIA[fm[2]]);
+    // What "/" offers in this session's chat.
+    const lm = url.pathname.match(/^\/api\/sessions\/([^/]+)\/commands$/);
+    if (lm && method === 'GET') {
+      const s = store.sessions.get(decodeURIComponent(lm[1]));
+      if (!s) return send(res, 404, { error: 'no such session' });
+      return send(res, 200, { commands: await listCommands(s.agent, s.cwd, { claude: dirname(cfg.claudeProjectsDir), codex: codexHome, user: homedir() }) });
     }
 
     // Voice capture: a recording, transcribed on this machine, split into items you file as issues one by one.
@@ -1365,7 +1397,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (!path) return send(res, 409, { error: 'no transcript yet for this session' });
       try {
         const entries = await readTail(path, 2 * 1024 * 1024);
-        return send(res, 200, { turns: (s.agent === 'codex' ? codexConversation(entries) : conversation(entries)).slice(-400) });
+        return send(res, 200, { turns: (s.agent === 'codex' ? restoreUploads(codexConversation(entries), sentUploads.get(s.id) ?? []) : conversation(entries)).slice(-400) });
       }
       catch { return send(res, 502, { error: 'cannot read the transcript' }); }
     }
@@ -1397,9 +1429,12 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       if (!s) return send(res, 404, { error: 'no such session' });
       if (s.setup && s.setup.state === 'running') return send(res, 409, { error: 'The agent has not started: worktree setup is still running. Watch its terminal.' });
       if (typeof body.text !== 'string' || body.text.length > 10000) return send(res, 400, { error: 'text must be a string up to 10000 chars' });
-      if (s.direct) return direct.type(s.direct, body.text.replace(/\r\n?/g, '\n')) ? send(res, 200, { ok: true }) : send(res, 409, { error: 'session has ended' });
+      let text = body.text.replace(/\r\n?/g, '\n');
+      if (s.agent === 'codex' && /^\$\S+$/.test(text)) text += ' '; // closes its skill list, which would take the Enter
+      if (s.agent === 'codex' && text.match(sys.UPLOAD_PATH)) sentUploads.set(s.id, [...(sentUploads.get(s.id) ?? []), text].slice(-50));
+      if (s.direct) return (await direct.type(s.direct, text)) ? send(res, 200, { ok: true }) : send(res, 409, { error: 'session has ended' });
       if (!s.tmux) return send(res, 409, { error: 'session is not running in tmux' });
-      return (await sys.typeInto(s.tmux.pane, body.text.replace(/\r\n?/g, '\n')))
+      return (await (opts.typeInto ?? sys.typeInto)(s.tmux.pane, text))
         ? send(res, 200, { ok: true }) : send(res, 502, { error: 'tmux send-keys failed' });
     }
     if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
@@ -1971,7 +2006,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       // Agent and id only: a repo folder or branch name could carry a newline (typed as Enter) or text aimed at the agent.
       const from = [...new Set(mail.map((m) => store.sessions.get(m.from)).filter((x) => !!x).map((x) => `${AGENTS[x.agent].name} ${x.id.slice(0, 8).replace(/[^\w-]/g, '')}`))].join(', ') || 'another session';
       const notice = `${MAIL_NOTICE} ${mail.length === 1 ? 'A new message' : `${mail.length} new messages`} from ${from}: call the aw_inbox tool to read, and aw_send to reply.`;
-      const typed = s.direct ? direct.type(s.direct, notice) : s.tmux ? await (opts.typeInto ?? sys.typeInto)(s.tmux.pane, notice) : false;
+      const typed = s.direct ? await direct.type(s.direct, notice) : s.tmux ? await (opts.typeInto ?? sys.typeInto)(s.tmux.pane, notice) : false;
       if (typed) mailbox.markNotified(mail);
     }
   }

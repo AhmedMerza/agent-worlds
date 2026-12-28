@@ -1,5 +1,5 @@
 import type { IPty } from 'node-pty';
-import { ENTER_DELAY_MS } from './sys.ts';
+import { enterDelay, inTurn } from './sys.ts';
 
 /** What a browser terminal drives: a `tmux attach` process, or a view onto a direct session. */
 export type PtyLike = { write(d: string): void; resize(cols: number, rows: number): void; onData(f: (d: string) => void): unknown; onExit(f: () => void): unknown; kill(): void };
@@ -38,13 +38,16 @@ export class Direct {
   }
 
   /** Types `text` and Enter, like tmux send-keys. False when the session is gone. */
-  type(name: string, text: string): boolean {
-    const e = this.map.get(name);
-    if (!e) return false;
-    e.pty.write(text);
-    // a separate Enter, so a pasted block is not taken as one keystroke; the pty may have ended meanwhile
-    setTimeout(() => { try { if (this.map.get(name) === e) e.pty.write('\r'); } catch { /* gone */ } }, ENTER_DELAY_MS);
-    return true;
+  type(name: string, text: string): Promise<boolean> {
+    return inTurn(`direct:${name}`, async () => {
+      const e = this.map.get(name);
+      if (!e) return false;
+      e.pty.write(text);
+      // a separate Enter, so a pasted block is not taken as one keystroke; the pty may have ended meanwhile
+      await new Promise((r) => setTimeout(r, enterDelay(text)));
+      if (this.map.get(name) !== e) return false;
+      try { e.pty.write('\r'); return true; } catch { return false; }
+    });
   }
 
   /** One browser's handle on a session: replays recent output first; kill() only detaches that browser. */

@@ -1,3 +1,10 @@
+<script lang="ts">
+import { reactive } from 'vue'
+import { stillWaiting, waitingFor, type Waiting } from '../logic'
+/** What you just sent, by session, until its conversation shows it: leaving the chat must not look like losing the message. */
+const sentTo = reactive<Record<string, Waiting[]>>({})
+</script>
+
 <script setup lang="ts">
 import { usageText } from '../hq'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -8,6 +15,9 @@ import { renderMarkdown } from '../markdown'
 import CardActions from './CardActions.vue'
 import AskedLead from './AskedLead.vue'
 import ReportsTo from './ReportsTo.vue'
+import ChatComposer from './ChatComposer.vue'
+import ChatMessage from './ChatMessage.vue'
+import ImageViewer from './ImageViewer.vue'
 
 /** The selected session as a conversation, read from its transcript and refetched as it changes. `back`: show a back button (phone). */
 defineProps<{ back?: boolean }>()
@@ -24,14 +34,15 @@ const items = computed(() => chatItems(turns.value ?? []))
 /** Agent messages as HTML, rendered once per fetched transcript (not on every keystroke in the message box). */
 const html = computed(() => items.value.map((it) => (it.who === 'claude' ? renderMarkdown(it.text) : '')))
 const card = computed(() => (s.value?.card && (NEEDS_YOU.includes(s.value.state) || s.value.state === 'done') ? s.value.card : null))
-const holdsInput = computed(() => (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
-const inputHint = computed(() => s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (s.value?.state === 'working' ? 'Message (it reads this when it can)' : 'Message')
+/** Started in a terminal of your own: nothing here can type into it. */
+const noTerminal = computed(() => !!s.value && !s.value.tmux && !s.value.direct)
+const holdsInput = computed(() => noTerminal.value || (!!s.value?.setup && s.value.setup.state === 'running') || typingWaits(card.value))
+const inputHint = computed(() => noTerminal.value ? 'Read only: reply in the terminal you started it in' : s.value?.setup && s.value.setup.state === 'running' ? 'The agent starts when worktree setup finishes' : !holdsInput.value ? (s.value?.state === 'working' ? 'Message (it reads this when it can)' : 'Message')
   : card.value && !cardLive(card.value) ? 'Answer its request in its terminal first' : 'Answer its request above first')
 
-const text = ref('')
-const sending = ref(false)
-/** What you just sent, shown until the transcript has it. */
-const sent = ref<string | null>(null)
+/** The photo open large. Kept here, not in its message: that one is redrawn when the agent reads it. */
+const photo = ref<{ url: string; name: string } | null>(null)
+const sent = computed(() => (s.value && sentTo[s.value.id]) || [])
 /** What you did on its cards while this chat was open, placed after the message it followed (the transcript does not record it). */
 const acted = ref<{ at: number; text: string }[]>([])
 const actedAt = (n: number) => acted.value.filter((a) => a.at === n)
@@ -76,6 +87,15 @@ function goNext() {
   openChat(next.value.id, true)
 }
 
+/** At the bottom until you scroll up. A photo takes its height only once loaded: it must not push the newest line out of view. */
+let atEnd = true
+const onScroll = () => { const b = box.value; if (b) atEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }
+const onMedia = () => { if (atEnd && box.value) box.value.scrollTop = box.value.scrollHeight }
+// The same when the message box grows or a phone's keyboard opens.
+const sizes = new ResizeObserver(onMedia)
+watch(box, (b) => { sizes.disconnect(); if (b) sizes.observe(b) })
+onBeforeUnmount(() => sizes.disconnect())
+
 let lastLoad = 0
 let loadSeq = 0
 let follow = true
@@ -97,7 +117,7 @@ async function load() {
   // Keep following the bottom, unless you scrolled up to read.
   const atBottom = follow || !b || b.scrollHeight - b.scrollTop - b.clientHeight < 80
   turns.value = r.data.turns
-  if (sent.value && r.data.turns.slice(-6).some((t) => t.who === 'you' && t.text.trim() === sent.value)) sent.value = null
+  if (sentTo[cur.id]) sentTo[cur.id] = stillWaiting(sentTo[cur.id], r.data.turns, s.value.state === 'working', Date.now())
   if (atBottom) { await nextTick(); if (box.value) box.value.scrollTop = box.value.scrollHeight }
   follow = false
 }
@@ -106,29 +126,24 @@ function soon() {
   clearTimeout(timer)
   timer = setTimeout(load, Math.max(0, 1500 - (Date.now() - lastLoad)))
 }
-watch(() => s.value?.id, () => { clearTimeout(timer); turns.value = null; err.value = ''; noTranscript.value = false; sent.value = null; acted.value = []; target.value = null; follow = true; void load() }, { immediate: true })
+watch(() => s.value?.id, () => { clearTimeout(timer); turns.value = null; err.value = ''; noTranscript.value = false; acted.value = []; target.value = null; follow = true; atEnd = true; void load() }, { immediate: true })
 watch(() => s.value?.updatedAt, soon)
 onBeforeUnmount(() => clearTimeout(timer))
 
-async function send() {
+/** True once the session has it. */
+async function send(t: string): Promise<boolean> {
   const cur = s.value
-  const t = text.value.trim()
-  if (!cur || !t || sending.value || holdsInput.value) return
-  sending.value = true
-  try {
-    const answering = cur.card?.kind === 'asking' && NEEDS_YOU.includes(cur.state)
-    if (await sendInput(cur.id, t)) {
-      text.value = ''
-      if (answering) { moveOn(`You replied to ${nameOf(cur)}`); if (s.value?.id !== cur.id) return }
-      sent.value = t; follow = true
-      await nextTick(); if (box.value) box.value.scrollTop = box.value.scrollHeight
-      soon()
-    }
-  } finally { sending.value = false }
-}
-// Enter sends, Shift+Enter is a new line (not while an IME is composing a word).
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() }
+  if (!cur || holdsInput.value) return false
+  const answering = cur.card?.kind === 'asking' && NEEDS_YOU.includes(cur.state)
+  const waiting = waitingFor(t, turns.value ?? [], sentTo[cur.id] ?? [], Date.now())
+  if (!await sendInput(cur.id, t)) return false
+  sentTo[cur.id] = [...(sentTo[cur.id] ?? []), waiting]
+  if (s.value?.id !== cur.id) return true // you moved on meanwhile: not this chat's line
+  if (answering) { moveOn(`You replied to ${nameOf(cur)}`); if (s.value?.id !== cur.id) return true }
+  follow = true; atEnd = true
+  void nextTick(() => { if (box.value) box.value.scrollTop = box.value.scrollHeight })
+  soon()
+  return true
 }
 </script>
 
@@ -153,32 +168,30 @@ function onKey(e: KeyboardEvent) {
         <p class="why">{{ agentName(s) }}'s conversation shows in its terminal.</p>
         <button v-if="!s.ghost" class="btn" @click="focusTerminal()">Open its terminal</button>
       </div>
-      <div v-else ref="box" class="chat-body">
+      <div v-else ref="box" class="chat-body" @scroll.passive="onScroll" @load.capture="onMedia" @loadedmetadata.capture="onMedia">
         <p v-if="err" class="err" role="alert">{{ err }} <button class="linkbtn" @click="load">Try again</button></p>
         <p v-else-if="noTranscript" class="why">No conversation to show yet. It appears once the session has said something; until then, its terminal has it.</p>
         <p v-else-if="!turns" class="why">Loading the conversation…</p>
-        <p v-else-if="!items.length && !sent" class="why">Nothing said yet.</p>
+        <p v-else-if="!items.length && !sent.length" class="why">Nothing said yet.</p>
         <p v-for="(a, j) in actedAt(0)" :key="'a' + j" class="chat-acted">{{ a.text }}</p>
         <template v-for="(it, i) in items" :key="i">
           <details v-if="it.who === 'steps'" class="chat-steps">
             <summary>{{ it.lines.length }} {{ it.lines.length === 1 ? 'step' : 'steps' }}</summary>
             <ul><li v-for="(l, j) in it.lines" :key="j">{{ l }}</li></ul>
           </details>
-          <div v-else-if="it.who === 'you'" class="bubble you">{{ it.text }}</div>
+          <ChatMessage v-else-if="it.who === 'you'" :text="it.text" @open="photo = $event" />
           <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html off escapes raw HTML (tests/chat.test.ts) -->
           <div v-else class="bubble claude md" v-html="html[i]" />
           <p v-for="(a, j) in actedAt(i + 1)" :key="'a' + j" class="chat-acted">{{ a.text }}</p>
         </template>
-        <div v-if="sent" class="bubble you sending">{{ sent }}</div>
+        <ChatMessage v-for="(w, i) in sent" :key="`${w.at}-${w.ahead}-${w.text}`" class="sending" :text="w.text" :note="i < sent.length - 1 ? undefined : s.state === 'working' ? `Sent. ${agentName(s)} is busy and reads it when it can.` : `Sent. Waiting for ${agentName(s)}…`" @open="photo = $event" />
       </div>
+      <Teleport to="body"><ImageViewer v-if="photo" :src="photo.url" :name="photo.name" alt="Attached photo" @close="photo = null" /></Teleport>
       <p v-if="moved" class="chat-moved" role="status">✓ {{ moved }}</p>
       <div v-if="card" :class="['card', 'chat-card', { settling, risky: card.kind === 'permission' && card.risky }]" :aria-busy="settling"><CardActions :key="cardKey(s)" :s="s" :c="card" :no-reply="true" :on-acted="onActed" fold-scopes /></div>
       <AskedLead :s="s" />
       <button v-if="next" class="chat-next" @click="goNext"><span class="lbl">{{ card ? 'Skip to' : 'Next' }}</span><b>{{ nameOf(next) }}</b><span class="chat-prev">{{ next.card ? chatPreview(next.card) : '' }}</span><span aria-hidden="true">→</span></button>
-      <form class="chat-input" @submit.prevent="send">
-        <textarea v-model="text" rows="1" enterkeyhint="send" :aria-label="`Message ${nameOf(s)}`" :placeholder="inputHint" :disabled="holdsInput" @keydown="onKey" />
-        <button class="btn primary" :disabled="!text.trim() || sending || holdsInput">Send</button>
-      </form>
+      <ChatComposer :key="s.id" :s="s" :hint="inputHint" :disabled="holdsInput" :send="send" />
     </template>
   </section>
 </template>

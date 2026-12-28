@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { request } from 'node:http';
 import { parseConfig } from '../src/config.ts';
@@ -82,6 +82,7 @@ test('history: Claude and Codex conversations; 404 unknown, 409 without a transc
     { type: 'user', message: { role: 'user', content: 'Fix the login bug' } },
     { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npm test\nmore' } }, { type: 'text', text: 'Fixed. Tests pass.' }] } },
   ].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const typed: string[] = [];
   const codex = join(home, 'sessions', '2026', '10', '24', 'rollout.jsonl');
   mkdirSync(dirname(codex), { recursive: true });
   writeFileSync(codex, [
@@ -93,6 +94,7 @@ test('history: Claude and Codex conversations; 404 unknown, 409 without a transc
     { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', content: [{ type: 'Text', text: 'Everything looks good.' }] } } },
   ].map((e) => JSON.stringify(e)).join('\n') + '\n');
   const app = startServer({ ...parseConfig({ claudeProjectsDir: home }), port: 0 }, TOKEN, {
+    typeInto: async (_p: string, t: string) => { typed.push(t); return true; },
     home, procRoot: join(home, 'none'), homes: { codex: home }, cloudflared: null, detectFirewall: async () => null,
     deps: { repoInfo: async (cwd: string) => ({ repo: cwd, branch: 'main', worktree: false, top: cwd }), branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-x' },
   });
@@ -114,6 +116,13 @@ test('history: Claude and Codex conversations; 404 unknown, 409 without a transc
       { who: 'step', text: 'aw.aw_inbox' },
       { who: 'claude', text: 'Everything looks good.' },
     ] } });
+    // A photo sent from the chat comes back as sent, not as Codex's "[Image #1]"; a skill alone gets the space that closes Codex's list
+    const say = (text: string) => fetch(`${base}/api/sessions/codex/input`, { method: 'POST', headers: { 'x-aw-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    const msg = `look\n${home}/uploads/1766900000000-0a1b2c3d.jpg`;
+    await say(msg); await say('$claim'); await say('$claim 12');
+    assert.deepEqual(typed, [msg, '$claim ', '$claim 12']);
+    appendFileSync(codex, JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'local_image', path: '/tmp/x.png' }, { type: 'text', text: 'look\n[Image #1]' }] } } }) + '\n');
+    assert.deepEqual((await get('codex')).body.turns.at(-1), { who: 'you', text: msg });
     assert.equal((await get('codex-outside')).status, 409, 'Codex conversations stay inside its sessions folder');
     assert.equal((await get('without')).status, 409);
     assert.equal((await get('nope')).status, 404);

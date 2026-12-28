@@ -118,15 +118,31 @@ export function endPane(pane: string): Promise<string | null> {
   return runErr('tmux', ['kill-pane', '-t', pane]);
 }
 
+const typing = new Map<string, Promise<unknown>>();
+/** One message at a time per terminal: a second one typed before the first's Enter would join it. */
+export function inTurn<T>(terminal: string, type: () => Promise<T>): Promise<T> {
+  const mine = (typing.get(terminal) ?? Promise.resolve()).then(type);
+  const done = mine.catch(() => {}).then(() => { if (typing.get(terminal) === done) typing.delete(terminal); });
+  typing.set(terminal, done);
+  return mine;
+}
+
 /** Type literal text into a pane, then press Enter. Text never touches a shell. */
 export async function typeInto(pane: string, text: string): Promise<boolean> {
-  if (!PANE_RE.test(pane)) return false;
+  return PANE_RE.test(pane) && inTurn(pane, () => typeNow(pane, text));
+}
+async function typeNow(pane: string, text: string): Promise<boolean> {
   if (text && (await run('tmux', ['send-keys', '-t', pane, '-l', '--', text])) === null) return false;
   // An Enter right behind the text lands in the same paste burst: Codex then keeps it as a newline in its input box.
-  if (text) await new Promise((r) => setTimeout(r, ENTER_DELAY_MS));
+  if (text) await new Promise((r) => setTimeout(r, enterDelay(text)));
   return (await run('tmux', ['send-keys', '-t', pane, 'Enter'])) !== null;
 }
-export const ENTER_DELAY_MS = 300;
+const ENTER_DELAY_MS = 300;
+/** A photo or video attached in the chat, as its path in a message. */
+export const UPLOAD_PATH = /\/\S*\/uploads\/\d+-[0-9a-f]{8}\.[a-z0-9]{1,8}/g;
+/** Codex loads each photo named in a message as it arrives, and an Enter meanwhile is a newline: three 12 MP ones took over
+ *  0.3 s and under 1.5 s. */
+export const enterDelay = (text: string) => ENTER_DELAY_MS + 600 * (text.match(UPLOAD_PATH)?.length ?? 0);
 
 const slug = (s: string, max = 24) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '') || 'task';
 
