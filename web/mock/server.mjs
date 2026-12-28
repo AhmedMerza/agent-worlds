@@ -357,6 +357,16 @@ const server = http.createServer(async (req, res) => {
       work: [{ id: 'w1', repo: '/work/repo-c', title: 'look into the slow start', branches: [], hours: [hour, hour - 24] }].filter((w) => w.hours.some((h) => h * 36e5 < to && (h + 1) * 36e5 > from)) }
     return void setTimeout(() => json(200, r), Number(process.env.MOCK_SLOW || 900))
   }
+  if (req.method === 'POST' && url.pathname === '/api/updates/message') {
+    const b = await readBody(req), message = { done: [], doing: [], next: [] }
+    // MOCK_NO_CLAUDE: the page falls back to the titles.
+    if (process.env.MOCK_NO_CLAUDE) return void setTimeout(() => json(502, { error: 'Claude did not answer' }), 800)
+    // Each point is about one ticked title, in the order of mrTitles.
+    const said = { en: ['The order list now says which part of an order is late', 'Long labels print the return address on the second page', 'Orders can be searched by Arabic or English name', 'The first release is ready as a draft', 'Updated the parts the product is built on', 'Very long product codes no longer break the list'], ar: ['قائمة الطلبات توضح الآن أي جزء من الطلب متأخر', 'الملصقات الطويلة تطبع عنوان الإرجاع في الصفحة الثانية', 'يمكن البحث في الطلبات بالاسم العربي أو الإنجليزي', 'الإصدار الأول جاهز كمسودة', 'تحديث المكونات التي يعتمد عليها المنتج', 'رموز المنتجات الطويلة جدا لم تعد تفسد القائمة'] }[b.lang]
+    const point = (t) => said[mrTitles.findIndex((m) => m.toLowerCase().endsWith(t.toLowerCase()))] ?? (b.lang === 'ar' && t === 'Coordinate the table filter' ? 'تنسيق فلتر الجدول' : t)
+    for (const i of b.items) { const p = message[i.group].find((x) => x.project === i.project) ?? message[i.group][message[i.group].push({ project: i.project, points: [] }) - 1], t = point(i.title); if (p.points.length < 5 && !p.points.includes(t)) p.points.push(t) }
+    return void setTimeout(() => json(200, { message }), Number(process.env.MOCK_SLOW || 2500))
+  }
   if (req.method === 'GET' && url.pathname === '/api/updates/picture') {
     const p = pictures[url.searchParams.get('url')]
     if (!p) return json(404, { error: 'that picture could not be loaded' })

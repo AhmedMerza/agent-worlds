@@ -271,6 +271,12 @@ starts on Sunday), last week, or dates you pick, at most a year.
 - **By voice**: record or choose a recording in **Capture**. What you ask for goes on the to-do list, with its project
   when you named one. Ask to start on it now, or for an issue, and that button is ready to press; nothing starts or is
   filed by itself. The recording is transcribed on this computer; its text goes to Claude to find the items.
+- **Prepare update**: a short message about the period shown, for a boss or a team. Tick what to tell (merged work is
+  ticked, sessions and to-dos are not), pick English or Arabic, and press **Write**. The ticked titles and their project
+  names go to Claude, nothing else. Untick a project to leave it out this time, or press
+  **Always leave it out** to keep it out of every period, in this browser, until you tick it again. Change the text, tick pictures, then **Share** (phones and browsers
+  that have a share list, over https), **Copy text**, **Email** or **WhatsApp**. The last two carry text only. Agent
+  Worlds sends nothing by itself.
 
 Merges come from `gh` and `glab`, for the sites your worlds' repos are on, so both need to be signed in (`gh auth
 login`, `glab auth login`). Only work merged under your own account shows. The to-dos are in `todos.json` and the

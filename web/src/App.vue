@@ -99,10 +99,10 @@ function closeChat() {
   const h = history.state
   if (!h?.awChat) { chatOpen.value = false; return }
   leaving = true
-  history.go(-1 - [h.awSheet, h.awDialog, h.awViewer].filter(Boolean).length)
+  history.go(-1 - [h.awSheet, h.awDialog, h.awPrepare, h.awViewer].filter(Boolean).length)
 }
-// A reload keeps the history entry but not the open chat: without this, Back would first land on that stale entry.
-if (history.state?.awChat) history.replaceState(null, '')
+// A reload keeps the history entry but not the chat, window or picture it was for: without this, Back would first land on that stale entry.
+if (history.state) history.replaceState(null, '')
 // Back from a picture opened in the chat lands on the chat's own entry: it stays open.
 const onPop = () => {
   leaving = false
@@ -113,6 +113,7 @@ const onPop = () => {
   }
   if (dialogEntry && !history.state?.awDialog) { dialogEntry = false; if (!dismissDialogs()) pushDialog() }
   else if (!dialogEntry && history.state?.awDialog) return history.back() // left behind by a window that opened a chat
+  else if (!dialogEntry && phone.value && dialogOpen() && !over()) pushDialog() // opened wide, then folded: Back closes it from here on
   if (!history.state?.awChat) chatOpen.value = false
 }
 // Phone: the Chats tab is the list or one chat. Wide: World or Chats on the left, a chat or the terminal beside it.
@@ -204,6 +205,8 @@ function closeDialogs() { help.value = false; newTaskWorld.value = null; ui.worl
 // Phone: a window is a page there, so it gets a history entry and Back closes it.
 const capture = ref<InstanceType<typeof CaptureDialog> | null>(null)
 let dialogEntry = false
+/** A page or picture over the window is on top: its entry has to stay the last one. Both are asked: Forward can bring back an entry whose page is gone. */
+const over = () => (history.state?.awPrepare || history.state?.awViewer) && document.querySelector('.pu,.viewer')
 function pushDialog() { dialogEntry = true; history.pushState({ ...history.state, awDialog: true }, '') }
 /** False when it has to stay: a recording is running. */
 function dismissDialogs(): boolean {
@@ -211,11 +214,12 @@ function dismissDialogs(): boolean {
   closeDialogs()
   return true
 }
-watch(() => phone.value && (dialogOpen() || ui.captureOpen), (open) => {
+watch([() => dialogOpen() || ui.captureOpen, phone], ([open, narrow]) => {
   if (!open) { if (dialogEntry) { dialogEntry = false; if (history.state?.awDialog) { backing = true; history.back() } } return }
+  if (!narrow || dialogEntry || over()) return // unfolded: its entry stays, so Back still closes it
   // Opened from a menu: that menu's own entry leaves first.
   if (!history.state?.awSheet) return pushDialog()
-  window.addEventListener('popstate', () => { if (dialogOpen() || ui.captureOpen) pushDialog() }, { once: true })
+  window.addEventListener('popstate', () => { if (!dialogEntry && (dialogOpen() || ui.captureOpen)) pushDialog() }, { once: true })
 })
 function onKey(e: KeyboardEvent) {
   const a = routeKey({

@@ -10,19 +10,26 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Session, Todo } from '../types'
 import { fetchUpdates, needsYou, openChat, openSession, sessionList, state, ui } from '../store'
 import { ageText, chatPreview, fmtWait, nameOf, nowText, since, stateLabel, waitMinutes } from '../logic'
-import { dateValue, dayStart, doneTodos, openTodos, otherWork, PERIODS, periodOf, periodText, type PeriodId } from '../updates'
-import { enterRow, leaveRow, openOverlay } from '../motion'
+import { dateValue, dayStart, doneTodos, openTodos, otherWork, periodOf, periodText, type PeriodId } from '../updates'
+import { enterRow, leaveOverlay, leaveRow, openOverlay } from '../motion'
 import DoneList from './DoneList.vue'
 import TodoList from './TodoList.vue'
+import PeriodPicker from './PeriodPicker.vue'
+import PrepareUpdate from './PrepareUpdate.vue'
+import { picksOf } from '../updateMessage'
 
 /** What was done in a period, what runs or is stuck now, and what is next. Wide: side by side. Narrow: one at a time. */
 const props = defineProps<{ at?: View }>()
 const emit = defineEmits<{ close: []; start: [todo: Todo]; chats: [] }>()
 const picked = ref<PeriodId>('today')
 const first = ref(dateValue(dayStart(Date.now(), -6))), last = ref(dateValue(Date.now()))
+/** The day stays the one you started on while you prepare an update: at midnight the text you are writing must not go away. */
+const preparing = ref(false)
+const clock = ref(state.now)
+watch([() => state.now, preparing], () => { if (!preparing.value) clock.value = state.now })
 /** The same object while the day is the same, so the clock does not reload the list. */
 const period = computed<ReturnType<typeof periodOf>>((prev) => {
-  const p = periodOf(picked.value, state.now, first.value, last.value)
+  const p = periodOf(picked.value, clock.value, first.value, last.value)
   return p && prev && p.from === prev.from && p.to === prev.to ? prev : p
 })
 
@@ -62,6 +69,16 @@ const others = computed(() => (period.value && data.value ? otherWork(data.value
 const resting = computed(() => sessionList.value.filter((s) => !s.parent && !needsYou.value.includes(s) && !working.value.includes(s)).length)
 const next = computed(() => openTodos(todos.value).length)
 
+/** Everything that can go in an update to someone else, for the period shown. */
+/** While you type other dates there may be no period for a moment: the last good one stays. */
+const lastPeriod = ref(period.value)
+watch(period, (p) => { if (p) lastPeriod.value = p })
+const picks = computed(() => {
+  if (!period.value || !data.value) return []
+  const running = state.now >= period.value.from && state.now < period.value.to
+  return picksOf(data.value, ticked.value, running ? [...working.value, ...stuck.value.filter((s) => !s.parent)] : [], others.value, openTodos(todos.value))
+})
+
 type View = 'done' | 'now' | 'next'
 const view = ref<View>(props.at ?? 'done')
 const VIEWS = computed<{ id: View; label: string; n: number | string | null }[]>(() => [
@@ -92,26 +109,20 @@ onUnmounted(() => { asked++; clearInterval(timer); motion?.revert(); (opener as 
 
 <template>
   <div ref="root" class="updates" role="dialog" aria-modal="true" aria-labelledby="updates-title">
-    <header class="up-top" data-enter>
+    <header class="up-top" :inert="preparing" data-enter>
       <h2 id="updates-title">Updates</h2>
       <button ref="closeBtn" class="btn close" @click="emit('close')">Close</button>
     </header>
-    <nav class="up-seg" aria-label="Show" :style="{ '--at': VIEWS.findIndex((v) => v.id === view) }" data-enter>
+    <nav class="up-seg" :inert="preparing" aria-label="Show" :style="{ '--at': VIEWS.findIndex((v) => v.id === view) }" data-enter>
       <i aria-hidden="true" />
       <button v-for="v in VIEWS" :key="v.id" :aria-pressed="view === v.id" @click="view = v.id">{{ v.label }}<b v-if="v.n !== null">{{ v.n }}</b></button>
     </nav>
 
-    <div ref="body" class="up-body" :data-view="view">
+    <div ref="body" :inert="preparing" class="up-body" :data-view="view">
       <section class="up-done" aria-labelledby="up-done-h" data-enter>
         <h3 id="up-done-h"><span class="up-h">Done <b v-if="doneCount !== null">{{ doneCount }}</b></span><span v-if="period" class="up-when">{{ periodText(period) }}</span></h3>
-        <nav class="up-periods" aria-label="Period">
-          <button v-for="p in PERIODS" :key="p.id" :aria-pressed="picked === p.id" @click="picked = p.id">{{ p.label }}</button>
-        </nav>
-        <div v-if="picked === 'dates'" class="up-dates">
-          <label>From <input v-model="first" type="date" :max="last"></label>
-          <label>To <input v-model="last" type="date" :min="first" :max="dateValue(state.now)"></label>
-          <span v-if="!period" class="err" role="alert">Pick a first and a last day, at most a year apart.</span>
-        </div>
+        <PeriodPicker v-model:picked="picked" v-model:first="first" v-model:last="last" :valid="!!period" />
+        <button class="btn up-prepare" :disabled="!lastPeriod" @click="preparing = true">Prepare update<span>A short message for your boss or team</span></button>
         <DoneList v-if="period" :key="key" :period="period" :data="data" :loading="loading" :asked-at="askedAt" :error="error" :todos="ticked" :others="others" @retry="load" />
       </section>
 
@@ -144,5 +155,8 @@ onUnmounted(() => { asked++; clearInterval(timer); motion?.revert(); (opener as 
         <TodoList v-if="filled" @start="(t) => emit('start', t)" @open="show" />
       </section>
     </div>
+    <Transition :css="false" @leave="leaveOverlay"><PrepareUpdate v-if="preparing && lastPeriod" :period="lastPeriod" :ready="!!period && !!data" :loading="loading" :error="error" :groups="picks" :missing="data?.errors.map((e) => e.host) ?? []" @close="preparing = false" @retry="load">
+      <div @click="clock = state.now"><PeriodPicker v-model:picked="picked" v-model:first="first" v-model:last="last" :valid="!!period" /></div>
+    </PrepareUpdate></Transition>
   </div>
 </template>

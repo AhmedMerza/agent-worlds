@@ -1195,3 +1195,91 @@ button.job-card[aria-pressed="true"]{border-color:var(--work);box-shadow:inset 0
 .job-card .meter i,.job-limit .meter i{transition:width .55s cubic-bezier(.22,.61,.36,1)}
 @keyframes job-grow{from{transform:scaleX(0)}}
 @media (prefers-reduced-motion:reduce){button.job-card,.job-card .meter i,.job-limit .meter i{transition:none}.job-slots,.job-card .meter i,.job-limit .meter i{animation:none}}
+/* Prepare update: items, then the message. Side by side from 1000px. */
+.updates .up-prepare{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;width:100%;text-align:start;font-size:15px;padding:12px 14px;margin-bottom:12px;border-radius:10px}
+.up-prepare span{font-weight:400;font-size:13px;color:var(--muted)}
+.pu{position:absolute;inset:0;z-index:2;background:var(--bg);display:flex;flex-direction:column}
+.pu a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.pu .btn:focus-visible,.pu input:focus-visible,.pu-choose:focus-visible,.pu-shot:focus-visible,.pu-text:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.pu-name{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px;min-width:0}
+.pu-when{font-size:14px;color:var(--muted)}
+.pu-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 12px 24px}
+.pu-body > section{min-width:0;display:flex;flex-direction:column;gap:10px}
+.pu h3{font:600 19px/1.3 var(--f-display);margin:0}
+.pu h4{font-size:14px;margin:8px 0 0}.pu h4 b{color:var(--muted)}
+.pu-head{display:flex;align-items:center}
+.pu-head .up-fold{flex:1;min-width:0;min-height:56px;padding-inline-start:2px}
+.pu .up-name span{font-size:14px;font-weight:400;color:var(--muted);white-space:nowrap}
+.pu-check{flex:none;width:46px;min-height:44px;display:grid;place-items:center;cursor:pointer}
+.pu-check input{width:20px;height:20px;margin:0;accent-color:var(--ok);cursor:pointer}
+.pu-picks{list-style:none;margin:0;padding:0 14px 8px 0}
+.pu-picks:dir(rtl){padding:0 0 8px 14px}
+.pu-picks li{border-top:1px solid var(--line);margin-inline-start:12px}
+.pu-pick{display:flex;align-items:center;min-height:48px;padding:4px 0;margin-inline-start:-12px;cursor:pointer}
+.pu-pick:hover b{text-decoration:underline;text-underline-offset:3px}
+.pu-ask{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.pu-lang{display:inline-flex;border:1px solid var(--line);border-radius:10px;padding:3px;background:var(--panel)}
+.pu-lang button{all:unset;box-sizing:border-box;min-height:44px;padding:0 16px;display:inline-flex;align-items:center;border-radius:7px;font-size:14px;color:var(--muted);cursor:pointer;transition:background-color .15s,color .15s}
+.pu-lang button[aria-pressed="true"]{background:#343e50;color:var(--ink);font-weight:700}
+.pu-lang button:focus-visible{outline:2px solid var(--ink)}
+.pu .linkbtn{font-size:14px;color:var(--ink);text-underline-offset:3px;min-height:44px;align-self:center}
+.pu-secs{font-variant-numeric:tabular-nums;color:var(--ink)}
+.pu-wait .linkbtn{margin-inline-start:10px}
+.pu-skeleton{height:220px;margin-top:8px}
+.pu-empty{max-width:60ch}
+.pu .todo-undo span{white-space:normal}
+.pu-text{line-height:1.6;padding:14px 16px;resize:none;overflow:hidden;min-height:180px;border-radius:10px;overflow-wrap:anywhere;flex:none}
+.pu-shots{list-style:none;margin:0;padding:0;position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:12px}
+.pu-shots li{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel);min-width:0;display:flex;flex-direction:column}
+.pu-shots li.on{border-color:var(--ok)}
+.pu-shot{all:unset;box-sizing:border-box;display:flex;align-items:flex-start;width:100%;height:300px;overflow:hidden;cursor:zoom-in;background:#0b0e13}
+.pu-shot:focus-visible{outline-offset:-2px}
+.pu-shot img{display:block;width:100%;height:auto}
+.pu-gone{flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:16px;text-align:center;font-size:14px;color:var(--muted);cursor:default}
+.pu-choose{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 12px;cursor:pointer;border-top:1px solid var(--line)}
+.pu-choose:focus-visible{outline-offset:-2px;border-radius:0 0 9px 9px}
+.pu-choose i{flex:none;width:22px;height:22px;border:2px solid var(--muted);border-radius:6px;display:grid;place-items:center;font:700 14px/1 var(--f-body);color:transparent}
+.pu-choose:hover:not(:disabled) i{border-color:var(--ok)}
+.pu-choose[aria-pressed="true"] i{background:var(--ok);border-color:var(--ok);color:var(--dark-ink)}
+.pu-choose:disabled{cursor:default}.pu-choose:disabled i{visibility:hidden}
+.pu-of{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pu-more{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.pu-foot{flex:none;border-top:1px solid var(--line);background:var(--panel);padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));display:flex;gap:8px}
+.pu-first{flex-wrap:wrap}.pu-first .btn{flex:1 1 auto}
+.pu-lang button:disabled{opacity:.5;cursor:not-allowed}
+.pu-period .up-periods{flex-wrap:wrap;margin-bottom:4px}
+.pu-out{margin:-6px 14px 0 46px;padding-bottom:12px;font-size:13px;color:var(--muted)}
+.pu-out:dir(rtl){margin:-6px 46px 0 14px}
+.pu-out:has(button){padding-bottom:0}
+.pu-out .linkbtn{font-size:13px}
+.pu h3:focus{outline:none}
+.pu .pu-remove{align-self:stretch;border-top:1px solid var(--line);text-align:center}
+@media (max-height:480px){.pu-send .up-none{display:none}}
+.pu-about{color:var(--ink);font-weight:400;overflow-wrap:anywhere}
+.pu input[type=date]{min-height:44px}
+.pu-send{flex-direction:column}
+.pu-ways{display:flex;flex-wrap:wrap;gap:8px}
+.pu-ways .btn{flex:1 1 auto;text-align:center}
+@media (max-width:999px){
+  .pu-body[data-step="1"] .pu-message,.pu-body[data-step="2"] .pu-items,.pu-hide{display:none}
+  .pu-body > section{max-width:760px;margin-inline:auto}
+  .pu-foot{padding-inline:max(12px,calc((100% - 760px)/2))}
+}
+@media (max-width:699px){.pu-wide{display:none}.pu .up-top{flex-wrap:nowrap}.pu-ways .btn.primary{flex-basis:100%}}
+@media (min-width:1000px){
+  .pu-body{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:minmax(0,1fr);gap:0;padding:0;overflow:hidden}
+  .pu-body > section{overflow:auto;overscroll-behavior:contain;padding:22px 24px 40px}
+  .pu-body > section > *{flex:none}
+  .pu-message{border-inline-start:1px solid var(--line)}
+  .pu-message > *{max-width:900px}
+  .pu-first,.pu-back,.pu-newer{display:none}
+  .pu-send{padding-inline:calc(40% + 25px) 24px}
+  .pu-ways .btn{flex:0 1 auto;min-width:120px}
+}
+@media (min-width:1700px){
+  .pu-body{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+  .pu-body > section{padding-inline:40px}
+  .pu-send{padding-inline:calc(100%/3 + 41px) 40px}
+  .pu-message > .pu-shots{max-width:none}
+}
+@media (prefers-reduced-motion:reduce){.pu :is(.btn,button){transition:none}}

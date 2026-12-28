@@ -38,6 +38,7 @@ import { newRun, stepPrompt, excludeRunFiles, isStepKind, loadRuns, saveRuns, re
 import { Recovery, type RecoverableSession } from './recovery.ts';
 import { Captures, transcribeWith, extractWith, audioExt, saveStream, MAX_AUDIO, type Transcribe, type Extract, type FileIssue } from './captures.ts';
 import { fileIssue as ghGlabFileIssue } from './issues.ts';
+import { composeWith, readItems, type Compose } from './update-message.ts';
 import { Merges, Todos, WorkLog, type Run as UpdatesRun, type Seen } from './updates.ts';
 
 /** How long a PermissionRequest is held for the GUI. Must stay below the hook `timeout` (3600 s) printed by `hooks --print`. */
@@ -97,6 +98,8 @@ type Opts = {
   transcribe?: Transcribe; extract?: Extract; fileIssue?: FileIssue;
   /** Runs git, gh and glab for the Updates page; tests stub it. */
   updatesRun?: UpdatesRun;
+  /** Writes the update message; tests stub it. */
+  compose?: Compose;
 };
 
 /** This browser's id (aw_dev), only in the shape this server makes, so it is safe as a key. */
@@ -424,6 +427,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     repos: allRepos, onChange: (todo) => broadcast({ type: 'todo', todo }), onRemove: (id) => broadcast({ type: 'todo-removed', id }),
   });
   const merges = new Merges(allRepos, opts.updatesRun);
+  const compose = opts.compose ?? composeWith(cfg.claudeBin);
   /** Ticks to-dos whose pull request was merged, whatever period anyone is looking at. Asks nothing while none is followed. */
   let tickedTo = 0;
   const tickTodos = async () => {
@@ -1383,6 +1387,15 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       res.writeHead(200, { 'content-type': pic.type, 'content-length': pic.data.length, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
       res.end(pic.data);
       return;
+    }
+    // Prepare update: the picked items in plain words. It is only written here; you send it yourself.
+    if (url.pathname === '/api/updates/message' && method === 'POST') {
+      const r = readItems(await readBody(req));
+      if (typeof r === 'string') return send(res, 400, { error: r });
+      const gone = new AbortController(); // you pressed Stop or left: Claude stops too
+      res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+      try { return send(res, 200, { message: await compose(r.items, r.lang, gone.signal) }); }
+      catch (e) { if (gone.signal.aborted) return; console.error('[agent-worlds] update message', (e as Error).message); return send(res, 502, { error: 'Claude did not answer' }); }
     }
     if (url.pathname === '/api/todos' && method === 'POST') {
       const r = todos.add(await readBody(req));
