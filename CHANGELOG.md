@@ -5,6 +5,9 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-28
+- **What you say into Capture goes on your to-do list.** Each thing you ask for, in Arabic, English or both, becomes a to-do with its project when you named one. Say "start working on it" and **Start session** is ready to press; say "create an issue" and it waits for **Create issue**. Neither happens by itself, and Remove takes an item off the list again.
+- **English names inside Arabic speech are heard better**: the transcriber gets your project names as hints.
+- **On a phone, a session opened from the Updates page stays open.** It closed again at once and left you in Chats.
 - **Updates: what was done, what runs now and what is next, on one page.** Pick today, yesterday, this week (from Sunday), last week or your own dates. **Done** lists your merged pull requests on GitHub and GitLab by project, with the before and after pictures from their descriptions, and names a site that could not be asked instead of leaving its work out silently. **Now** shows what is stuck waiting for you and what is being worked on. Sessions that worked without a merged pull request are listed too, kept for a year.
 - **A to-do list.** Keep things to do or check, with or without a project, and start a session from one. It ticks itself when that session's pull request is merged; you can always untick it.
 - **Messages at the top of a phone stay small and can be closed.** After you allowed a long command, the message repeated all of it and covered the next question for ten seconds. It now shows the start of the command, is never more than four lines, and has a × button.

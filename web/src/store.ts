@@ -1,4 +1,5 @@
 import { reactive, computed, ref, watch, markRaw } from 'vue'
+import { heardText } from './captures'
 import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, Updates } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
@@ -238,7 +239,7 @@ export const allowPhones = (address: string, allow: boolean) => api<unknown>('PO
 const cap = (id: string) => `/api/captures/${encodeURIComponent(id)}`
 /** A recording goes up as-is; the server works out its format from the name or type. */
 export const uploadCapture = (audio: Blob, name: string, fromRepo?: string | null) => api<{ capture: Capture }>('POST', `/api/captures?name=${encodeURIComponent(name)}${fromRepo ? `&fromRepo=${encodeURIComponent(fromRepo)}` : ''}`, audio)
-export const editCaptureItem = (id: string, item: string, patch: { title?: string; body?: string; repo?: string | null; status?: 'pending' | 'dropped' }) => api<{ capture: Capture }>('PATCH', `${cap(id)}/items/${encodeURIComponent(item)}`, patch)
+export const editCaptureItem = (id: string, item: string, patch: { title?: string; body?: string; repo?: string | null; status?: 'pending' | 'listed' | 'dropped' }) => api<{ capture: Capture }>('PATCH', `${cap(id)}/items/${encodeURIComponent(item)}`, patch)
 export const fileCaptureItem = (id: string, item: string) => api<{ capture: Capture }>('POST', `${cap(id)}/items/${encodeURIComponent(item)}/file`)
 export const retryCapture = (id: string) => api<{ capture: Capture }>('POST', `${cap(id)}/retry`)
 export const deleteCapture = (id: string) => api<unknown>('DELETE', cap(id))
@@ -477,7 +478,9 @@ export function connect(): void {
     let m: ServerMessage
     try { m = JSON.parse(String(e.data)) as ServerMessage } catch { return /* ignore a malformed frame */ }
     const waiting = state.pending
+    const heard = m.type === 'capture' && !ui.captureOpen ? heardText(state.captures[m.capture.id], m.capture) : null
     const a = applyMessage(state, m)
+    if (heard) showToast(heard)
     // On a phone showing it opens it over the page, so only when you asked for it; an open chat follows its terminal by itself.
     if (arrived(state, waiting, m) && (waiting!.asked || !phone.value)) showFollowed(state.selectedId!)
     // the selected terminal's next session never came: select another once the wait is over

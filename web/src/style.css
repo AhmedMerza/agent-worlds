@@ -744,6 +744,10 @@ pre.diff{max-height:320px;overflow:auto}
 .cap-repo[aria-invalid="true"]{border-color:var(--wait);color:var(--wait)}
 .cap-done{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px}
 .cap-done .badge{margin-left:0}
+.cap-said{color:var(--muted)}
+.todo-edit textarea{field-sizing:content;max-height:40vh}
+.cap-acts .dot{margin-right:6px}
+.cap-tolist{align-self:flex-start}
 .cap-link{color:var(--work);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-block:8px}
 .cap-empty{padding:8px 0}
 .hdr-btn.cap-btn{display:inline-flex;align-items:center;gap:6px}

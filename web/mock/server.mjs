@@ -330,6 +330,18 @@ const todos = new Map([
   { id: 't4', title: 'Add the export button', note: '', repo: '/work/repo-b', start: { at: now() - 40 * MIN, terminal: 'aw-repo-b', sessionId: 'repo-b', branches: ['feat/export'] } },
   { id: 't5', title: 'Old one, ticked', note: '', repo: '/work/repo-a', doneAt: now() - MIN },
 ].map((t, i) => [t.id, { createdAt: now() - i * MIN, doneAt: null, ...t }]))
+// Voice notes: any recording is "heard" as one item of each kind, a long one and one without a project among them.
+const captures = new Map()
+const heard = [
+  { action: 'start', title: 'أصلح زر الإغلاق في الجوال', body: 'زر الإغلاق ما يشتغل لما تكون لوحة المفاتيح مفتوحة.', repo: '/work/repo-a' },
+  { action: 'list', title: 'Find out why the delivery fees page of the big account in repo-b is slow, and tell me what it would take to make it open at once', body: '', repo: '/work/repo-b' },
+  { action: 'list', title: 'تأكد من التقرير الشهري قبل يوم الخميس', body: '', repo: null },
+  { action: 'issue', title: 'Punches count twice when someone taps quickly', body: '', repo: '/work/repo-a' },
+]
+const setCapture = (c) => { captures.set(c.id, c); broadcast({ type: 'capture', capture: c }) }
+const setTodo = (t) => { todos.set(t.id, t); broadcast({ type: 'todo', todo: t }) }
+let nextTodo = 0, nextIssue = 41
+const listItem = (i) => { const id = `v${++nextTodo}`; setTodo({ id, title: i.title, note: i.body, repo: i.repo, createdAt: now(), doneAt: null }); return { ...i, status: 'listed', todoId: id } }
 const readBody = (req) => new Promise((res) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => { try { res(JSON.parse(d || '{}')) } catch { res({}) } }) })
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const server = http.createServer(async (req, res) => {
@@ -349,6 +361,28 @@ const server = http.createServer(async (req, res) => {
     const p = pictures[url.searchParams.get('url')]
     if (!p) return json(404, { error: 'that picture could not be loaded' })
     res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(p)
+  }
+  if (req.method === 'POST' && url.pathname === '/api/captures') {
+    req.resume()
+    const c = { id: `c${now()}`, createdAt: now(), status: 'transcribing', attempts: 1, items: [], hasTranscript: false }
+    setCapture(c)
+    setTimeout(() => setCapture({ ...c, status: 'extracting', hasTranscript: true }), 700)
+    setTimeout(() => setCapture({ ...c, status: 'ready', hasTranscript: true, items: process.env.MOCK_EMPTY ? [] : heard.map((h, n) => ({ id: `${c.id}-${n}`, status: 'pending', ...h })).map((i) => i.action === 'issue' ? i : listItem(i)) }), 1500)
+    return json(200, { capture: c })
+  }
+  const capItem = url.pathname.match(/^\/api\/captures\/([^/]+)\/(?:transcript|items\/([^/]+)(\/file)?)$/)
+  if (capItem) {
+    const c = captures.get(capItem[1]), i = c?.items.find((x) => x.id === capItem[2])
+    if (!i) return json(200, { transcript: heard.map((h) => h.title).join('. ') })
+    const patch = await readBody(req), t = todos.get(i.todoId)
+    const text = t ? { title: t.title, body: t.note, repo: t.repo } : {}
+    let next = { ...i, ...patch }
+    if (patch.status === 'listed') next = listItem(i)
+    if (patch.status === 'dropped' || capItem[3]) { next = { ...i, ...text, status: 'dropped', todoId: undefined }; if (t) { todos.delete(t.id); broadcast({ type: 'todo-removed', id: t.id }) } }
+    if (capItem[3]) next = { ...next, status: 'filed', issueUrl: `https://git.example.com/web/${String(next.repo).split('/').pop()}/-/issues/${++nextIssue}` }
+    const saved = { ...c, items: c.items.map((x) => (x === i ? next : x)) }
+    setCapture(saved)
+    return json(200, { capture: saved })
   }
   const todoId = url.pathname.match(/^\/api\/todos(?:\/([\w-]+))?$/)
   if (todoId) {
@@ -615,7 +649,7 @@ server.on('upgrade', (req, socket) => {
     socket.on('close', () => wsClients.delete(socket))
     socket.on('error', () => wsClients.delete(socket))
     onFrames(socket, () => {})
-    socket.write(frame(JSON.stringify({ type: 'snapshot', worlds, sessions: [...sessions.values()], recoverable, unmanaged, runs: [...runs.values()], todos: process.env.MOCK_EMPTY ? [] : [...todos.values()] })))
+    socket.write(frame(JSON.stringify({ type: 'snapshot', worlds, sessions: [...sessions.values()], recoverable, unmanaged, runs: [...runs.values()], captures: [...captures.values()], todos: process.env.MOCK_EMPTY ? [] : [...todos.values()] })))
     return
   }
   // /pty: demo terminal with each agent's native-looking prompt; MOCK_ECHO=1 for a plain echo.

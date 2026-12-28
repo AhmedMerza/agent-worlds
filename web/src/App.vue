@@ -26,7 +26,7 @@ import { openTodos } from './updates'
 import type { Todo } from './types'
 import { leaveOverlay, pop, reduced, slideIn } from './motion'
 import { prefs, toggleMute, toggleNotifications, notifySupported } from './notify'
-import { state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
+import { openChat, openSession, state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
 import { routeKey, isTypingTarget, isControlTarget, defaultWorld, nameOf, needSplit } from './logic'
 
 const help = ref(false)
@@ -67,9 +67,12 @@ function onSplitKey(e: KeyboardEvent) {
 // On a phone a session opens over the page, like a messaging app, with its chat, terminal, changes and details one tap apart.
 // It gets a history entry so Back closes it, not the app.
 const chatOpen = ref(false)
+/** A window's entry is on its way out (history.back is not immediate). A chat opened from that window gets its own entry after it, or that Back would close it. */
+let backing = false, chatWaits = false
+const pushChat = () => history.pushState({ awChat: true }, '')
 function openOnPhone(v: PhoneView) {
   ui.phoneView = selected.value?.ghost ? 'details' : v
-  if (!chatOpen.value) { chatOpen.value = true; history.pushState({ awChat: true }, '') }
+  if (!chatOpen.value) { chatOpen.value = true; if (backing) chatWaits = true; else pushChat() }
 }
 watch(chatTick, async () => {
   // One column (tablet, narrow window): the chat sits below the list, so bring it into view.
@@ -103,6 +106,11 @@ if (history.state?.awChat) history.replaceState(null, '')
 // Back from a picture opened in the chat lands on the chat's own entry: it stays open.
 const onPop = () => {
   leaving = false
+  if (backing) {
+    const waits = chatWaits && chatOpen.value
+    backing = chatWaits = false
+    if (waits) return pushChat()
+  }
   if (dialogEntry && !history.state?.awDialog) { dialogEntry = false; if (!dismissDialogs()) pushDialog() }
   else if (!dialogEntry && history.state?.awDialog) return history.back() // left behind by a window that opened a chat
   if (!history.state?.awChat) chatOpen.value = false
@@ -204,7 +212,7 @@ function dismissDialogs(): boolean {
   return true
 }
 watch(() => phone.value && (dialogOpen() || ui.captureOpen), (open) => {
-  if (!open) { if (dialogEntry) { dialogEntry = false; if (history.state?.awDialog) history.back() } return }
+  if (!open) { if (dialogEntry) { dialogEntry = false; if (history.state?.awDialog) { backing = true; history.back() } } return }
   // Opened from a menu: that menu's own entry leaves first.
   if (!history.state?.awSheet) return pushDialog()
   window.addEventListener('popstate', () => { if (dialogOpen() || ui.captureOpen) pushDialog() }, { once: true })
@@ -257,7 +265,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
         <span class="stat need"><span class="dot waiting" /><b>{{ split.waiting }}</b> waiting on you · <b>{{ split.review }}</b> failed</span>
         <span class="stat opt"><span class="dot" /><b>{{ count('idle') }}</b> idle</span>
       </div>
-      <button class="hdr-btn cap-btn" title="Record or upload a voice note or meeting; review the to-dos found in it and file them as issues" @click="ui.captureOpen = true">
+      <button class="hdr-btn cap-btn" title="Record or upload a voice note or meeting; what it asks for goes on your to-do list" @click="ui.captureOpen = true">
         <i class="cap-mic" aria-hidden="true" />Capture<span v-if="captureWaiting" class="count" :aria-label="`${captureWaiting} waiting`">{{ captureWaiting }}</span>
       </button>
       <button class="hdr-btn" title="What was done, what runs now and what is next" @click="ui.updatesOpen = true">Updates<span v-if="todoCount" class="count quiet">{{ todoCount }} to do</span></button>
@@ -363,7 +371,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     </Transition>
     <ChangesDialog v-if="ui.changes" :id="ui.changes" @close="ui.changes = null" />
     <RecentDialog v-if="ui.recentOpen" @close="ui.recentOpen = false" />
-    <Transition :css="false" @leave="leaveOverlay"><CaptureDialog v-if="ui.captureOpen" ref="capture" @close="ui.captureOpen = false" /></Transition>
+    <Transition :css="false" @leave="leaveOverlay"><CaptureDialog v-if="ui.captureOpen" ref="capture" @close="ui.captureOpen = false" @start="(t) => { ui.captureOpen = false; startTodo(t) }" @session="(s) => { ui.captureOpen = false; if (ui.pane === 'chat' || !s.tmux) openChat(s.id); else openSession(s.id) }" @list="ui.captureOpen = false; updatesAt = 'next'; ui.updatesOpen = true" /></Transition>
     <NewTaskDialog v-if="newTaskWorld !== null" :world-id="newTaskWorld" :run="newTaskRun" :fixed-world="newTaskFixed" :todo="newTaskTodo" @close="closeNewTask" />
     <div :class="['toast', { on: toastOn }]" role="status"><span>{{ state.toast?.text }}</span><button v-if="toastOn" aria-label="Close this message" @click="toastOn = false">×</button></div>
   </div>

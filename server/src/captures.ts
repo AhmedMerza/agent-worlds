@@ -6,14 +6,19 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from './child.ts';
 import { claudeJson } from './insights.ts';
+import { TODO_NOTE, type Todos } from './updates.ts';
 
 /**
- * A voice capture: a recording, transcribed on this machine, split into items you review and file as issues.
- * Nothing is filed until you press Create issue on an item. Kept in <home>/captures.json; the audio lives in
+ * A voice capture: a recording, transcribed on this machine, split into items. Each goes on the to-do list, except one
+ * you asked for as an issue: nothing is filed until you press Create issue, and no session starts until you start it. Kept in <home>/captures.json; the audio lives in
  * <home>/captures/ until the capture is transcribed and extracted, so a restart can pick an unfinished one up again.
  */
-export type ItemStatus = 'pending' | 'filing' | 'filed' | 'dropped' | 'check';
-export type Item = { id: string; title: string; body: string; repo: string | null; status: ItemStatus; issueUrl?: string; error?: string };
+export type ItemStatus = 'pending' | 'filing' | 'filed' | 'dropped' | 'check' | 'listed';
+/** What the speaker asked for: keep it on the list, start a session on it now, or file it as an issue. */
+export type Action = 'list' | 'start' | 'issue';
+const ACTIONS: Action[] = ['list', 'start', 'issue'];
+/** todoId: the to-do it became. While `listed`, that one holds the text and the project; the item's own copy is from when it was heard. */
+export type Item = { id: string; title: string; body: string; repo: string | null; status: ItemStatus; action?: Action; todoId?: string; issueUrl?: string; error?: string };
 export type CaptureStatus = 'transcribing' | 'extracting' | 'ready' | 'failed';
 export type Capture = {
   id: string; createdAt: number; fromRepo?: string; audioPath?: string;
@@ -25,8 +30,9 @@ export type Capture = {
 export type CaptureView = Omit<Capture, 'transcript' | 'audioPath'> & { hasTranscript: boolean };
 
 export type Transcript = { text: string; language?: string; device?: string };
-export type Transcribe = (audio: string) => Promise<Transcript>;
-export type Extracted = { title: string; body: string; repo: string | null };
+/** hints: words it is likely to hear, such as project names. */
+export type Transcribe = (audio: string, hints: string) => Promise<Transcript>;
+export type Extracted = { title: string; body: string; repo: string | null; action?: Action };
 export type Extract = (transcript: string, repos: string[], fromRepo?: string) => Promise<Extracted[]>;
 export type FileIssue = (repo: string, title: string, body: string) => Promise<string>;
 
@@ -41,7 +47,7 @@ const TITLE_MAX = 250;
 const BODY_MAX = 20_000;
 
 const STATUSES: CaptureStatus[] = ['transcribing', 'extracting', 'ready', 'failed'];
-const ITEM_STATUSES: ItemStatus[] = ['pending', 'filing', 'filed', 'dropped', 'check'];
+const ITEM_STATUSES: ItemStatus[] = ['pending', 'filing', 'filed', 'dropped', 'check', 'listed'];
 const newId = () => `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
 
 /** The extension to save an upload under: from its name, else its mime type. Null when it isn't audio we take. */
@@ -92,9 +98,13 @@ type Deps = {
   transcribe: Transcribe; extract: Extract; fileIssue: FileIssue;
   /** Repos an item may be filed in: every repo of every world, read fresh each time. */
   repos: () => string[];
+  todos: Pick<Todos, 'add' | 'get' | 'remove'>;
   onChange: (c: CaptureView) => void; onRemove?: (id: string) => void;
   now?: () => number;
 };
+
+/** The item's details as a to-do holds them. */
+const noteOf = (i: Item) => i.body.slice(0, TODO_NOTE).trim();
 
 export class Captures {
   all = new Map<string, Capture>();
@@ -152,7 +162,20 @@ export class Captures {
     return null;
   }
 
-  /** Edit an item's title, body or repo, or set it pending (keep as to-do) or dropped. */
+  /** Put an item on the to-do list. A list that refuses it (full) leaves it waiting here with the reason. */
+  private toList(i: Item) {
+    const r = this.d.todos.add({ title: i.title, note: noteOf(i), repo: i.repo });
+    if (typeof r === 'string') { i.status = 'pending'; i.error = r; delete i.todoId; } else { i.status = 'listed'; i.todoId = r.id; delete i.error; }
+  }
+
+  /** The to-do's text may have been changed on the list: take it over before the item leaves the list. */
+  private fromList(i: Item) {
+    const t = i.todoId ? this.d.todos.get(i.todoId) : undefined;
+    if (t) { i.title = t.title; i.repo = t.repo; if (t.note !== noteOf(i)) i.body = t.note; } // an unchanged note may be the cut one
+    return t;
+  }
+
+  /** Edit an item's title, body or repo, or set it pending (waits here), listed (on the to-do list) or dropped (on neither). */
   edit(id: string, itemId: string, patch: Record<string, unknown>): string | CaptureView {
     const c = this.all.get(id), i = c?.items.find((x) => x.id === itemId);
     if (!c || !i) return 'no such item';
@@ -161,11 +184,16 @@ export class Captures {
     if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > TITLE_MAX)) return `title must be 1-${TITLE_MAX} characters`;
     if (body !== undefined && (typeof body !== 'string' || body.length > BODY_MAX)) return `body must be at most ${BODY_MAX} characters`;
     if (repo !== undefined && repo !== null && !(typeof repo === 'string' && this.d.repos().includes(repo))) return 'not a repo of any world';
-    if (status !== undefined && status !== 'pending' && status !== 'dropped') return 'status must be pending or dropped';
+    if (status !== undefined && status !== 'pending' && status !== 'dropped' && status !== 'listed') return 'status must be pending, listed or dropped';
+    if (i.status === 'listed' && (title !== undefined || body !== undefined || repo !== undefined)) return 'it is on the to-do list: edit it there';
+    if (i.status === 'listed' && status === 'dropped' && this.fromList(i)?.start) return 'a session was started from it: delete it on the to-do list';
     if (title !== undefined) i.title = (title as string).trim();
     if (body !== undefined) i.body = body as string;
     if (repo !== undefined) i.repo = repo as string | null;
-    if (status !== undefined) { i.status = status as ItemStatus; delete i.error; }
+    if (status === 'dropped' && i.todoId) { if (!this.d.todos.get(i.todoId)?.start) this.d.todos.remove(i.todoId); delete i.todoId; }
+    // Not filed after all: one that is still on the list is simply there.
+    if (status === 'listed' || (status === 'pending' && i.todoId)) { if (!i.todoId || !this.d.todos.get(i.todoId)) this.toList(i); else { i.status = 'listed'; delete i.error; } }
+    else if (status !== undefined) { i.status = status as ItemStatus; delete i.error; }
     this.changed(c);
     return viewOf(c);
   }
@@ -174,16 +202,25 @@ export class Captures {
   async fileItem(id: string, itemId: string): Promise<{ status: number; error?: string; capture?: CaptureView }> {
     const c = this.all.get(id), i = c?.items.find((x) => x.id === itemId);
     if (!c || !i) return { status: 404, error: 'no such item' };
-    if (i.status !== 'pending') return { status: 409, error: i.status === 'check' ? 'check whether it was filed first, then set it back to pending' : `already ${i.status}` };
+    if (i.status === 'listed') {
+      const t = this.fromList(i);
+      if (!t || t.doneAt || t.start) return { status: 409, error: !t ? 'it is no longer on the to-do list' : t.doneAt ? 'it is already done' : 'a session was already started from it' };
+    } else if (i.status !== 'pending') return { status: 409, error: i.status === 'check' ? 'check whether it was filed first, then set it back to pending' : `already ${i.status}` };
     if (!i.repo || !this.d.repos().includes(i.repo)) return { status: 400, error: 'pick a project first' };
     i.status = 'filing'; delete i.error;
     this.changed(c);
     try {
       i.issueUrl = await this.d.fileIssue(i.repo, i.title, i.body);
       i.status = 'filed';
+      if (i.todoId) {
+        // The issue has it now, unless you started on it or changed it while it was being filed: then it stays on the list.
+        const t = this.d.todos.get(i.todoId);
+        if (t && !t.start && t.title === i.title && t.note === noteOf(i) && t.repo === i.repo) this.d.todos.remove(t.id);
+        delete i.todoId;
+      }
     } catch (e) {
       // A CLI that was killed may already have created the issue: you check, it is never filed again on its own.
-      i.status = (e as { maybeFiled?: boolean }).maybeFiled ? 'check' : 'pending';
+      i.status = (e as { maybeFiled?: boolean }).maybeFiled ? 'check' : i.todoId ? 'listed' : 'pending';
       i.error = (e as Error).message.slice(0, 500);
     }
     this.changed(c);
@@ -204,7 +241,7 @@ export class Captures {
       if (c.transcript === undefined) {
         if (!c.audioPath) throw new Error('the recording is missing');
         c.status = 'transcribing'; this.changed(c);
-        const t = await this.d.transcribe(c.audioPath);
+        const t = await this.d.transcribe(c.audioPath, hintsFor(this.d.repos()));
         c.transcript = t.text.trim();
         if (t.language) c.language = t.language;
         if (t.device) c.device = t.device;
@@ -214,8 +251,9 @@ export class Captures {
       const found = c.transcript ? await this.d.extract(c.transcript, repos, c.fromRepo) : [];
       c.items = found.filter((f) => f.title?.trim()).map((f) => ({
         id: randomBytes(4).toString('hex'), title: f.title.trim().slice(0, TITLE_MAX), body: (f.body ?? '').slice(0, BODY_MAX),
-        repo: f.repo && repos.includes(f.repo) ? f.repo : null, status: 'pending' as const,
+        repo: f.repo && repos.includes(f.repo) ? f.repo : null, status: 'pending' as const, action: f.action ?? 'list',
       }));
+      for (const i of c.items) if (i.action !== 'issue') this.toList(i);
       c.status = 'ready'; c.attempts = 0; delete c.error;
       if (c.audioPath) { rmSync(c.audioPath, { force: true }); delete c.audioPath; }
       this.changed(c);
@@ -235,7 +273,7 @@ export class Captures {
   private save() {
     const now = this.now();
     for (const [id, c] of this.all) {
-      const done = c.status === 'ready' && c.items.every((i) => i.status === 'filed' || i.status === 'dropped');
+      const done = c.status === 'ready' && c.items.every((i) => i.status === 'filed' || i.status === 'dropped' || i.status === 'listed');
       if ((done || c.status === 'failed') && now - c.createdAt > KEEP_DONE) {
         if (c.audioPath) rmSync(c.audioPath, { force: true });
         this.all.delete(id);
@@ -255,15 +293,25 @@ export class Captures {
 // --- The real transcriber and extractor ---------------------------------------------------------------
 
 const SCRIPT = fileURLToPath(new URL('../stt/transcribe.py', import.meta.url));
+/**
+ * Without these, English names inside Arabic speech are dropped or garbled. The command words go last: alone, the
+ * names blur "سوي إيشو" into one word. Whisper reads about 220 tokens of it and cuts the end off, hence the limit.
+ */
+export function hintsFor(repos: string[]): string {
+  let names = '';
+  for (const n of new Set(repos.map((r) => r.split('/').filter(Boolean).pop() ?? ''))) if (n && names.length + n.length < 450) names += `${n}, `;
+  return `${names}سوي إيشو, ابدأ, issue, session`;
+}
+
 /** A 3-hour meeting on the CPU fallback (3.7x realtime) takes about 50 minutes. */
 const TRANSCRIBE_TIMEOUT_MS = 3 * 3600_000;
 
 /** Run stt/transcribe.py with the given Python (faster-whisper large-v3-turbo; GPU when it has room, else CPU). */
-export const transcribeWith = (python: string): Transcribe => (audio) => new Promise((ok, fail) => {
+export const transcribeWith = (python: string): Transcribe => (audio, hints) => new Promise((ok, fail) => {
   // A private folder: the transcript is someone's speech, and /tmp is shared.
   const dir = mkdtempSync(join(tmpdir(), 'aw-stt-'));
   const out = join(dir, 'out.json');
-  const child = spawn(python, ['-I', SCRIPT, audio, out], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(python, ['-I', SCRIPT, audio, out, hints], { stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   const timer = setTimeout(() => child.kill('SIGKILL'), TRANSCRIBE_TIMEOUT_MS);
   child.stderr!.on('data', (d) => { err = (err + d).slice(-4000); });
@@ -282,7 +330,11 @@ export const transcribeWith = (python: string): Transcribe => (audio) => new Pro
 const EXTRACT_SYSTEM = 'You turn a spoken note or a meeting transcript into the work items it asks for. '
   + 'Answer only from the transcript. Do not use any tools. Write each title as a short imperative issue title, '
   + 'in the language the speaker used. The body says what is wanted and why, with any detail the speaker gave, and nothing invented. '
-  + 'Small talk, opinions and things already done are not items.';
+  + 'Small talk, opinions and things already done are not items. '
+  + 'The speech is often Arabic (Gulf dialect) with English names mixed in, and the transcriber may write an English project name in Arabic letters or misspell it: match it to the project list by sound. '
+  + 'Set action to "start" only when the speaker says to begin work on that item now, such as "start working on", "open a session for", "ابدأ", "ابدي", "اشتغل على", "افتح سشن". '
+  + 'Set it to "issue" only when the speaker asks for an issue or a ticket to be created for it, such as "create an issue", "سوي إيشو", "افتح تذكرة", "سجل issue". '
+  + 'For everything else, including "we need to", "fix", "check", "remind me", "لازم", "أبي", "ذكرني" and any doubt, set it to "list".';
 const EXTRACT_SCHEMA = JSON.stringify({
   type: 'object',
   properties: {
@@ -294,8 +346,9 @@ const EXTRACT_SCHEMA = JSON.stringify({
           title: { type: 'string' },
           body: { type: 'string' },
           project: { type: 'integer', description: 'The number of the project this item belongs to, from the list; -1 when the transcript does not make it clear.' },
+          action: { type: 'string', enum: ACTIONS },
         },
-        required: ['title', 'body', 'project'],
+        required: ['title', 'body', 'project', 'action'],
         additionalProperties: false,
       },
     },
@@ -329,9 +382,9 @@ export const extractWith = (bin: string, run = claudeJson): Extract => async (tr
   for (const part of chunks(transcript)) {
     const r = await run(bin, EXTRACT_SYSTEM, EXTRACT_SCHEMA, `Projects:\n${list}${hint}\n\nTranscript:\n${part}`, EXTRACT_TIMEOUT_MS) as { items?: unknown };
     if (!Array.isArray(r.items)) throw new Error('unreadable reply: no items');
-    for (const i of r.items as { title?: unknown; body?: unknown; project?: unknown }[]) {
+    for (const i of r.items as { title?: unknown; body?: unknown; project?: unknown; action?: unknown }[]) {
       if (typeof i?.title !== 'string') continue;
-      items.push({ title: i.title, body: typeof i.body === 'string' ? i.body : '', repo: Number.isInteger(i.project) ? repos[i.project as number] ?? null : null });
+      items.push({ title: i.title, body: typeof i.body === 'string' ? i.body : '', repo: Number.isInteger(i.project) ? repos[i.project as number] ?? null : null, action: ACTIONS.includes(i.action as Action) ? i.action as Action : 'list' });
     }
   }
   return items;
