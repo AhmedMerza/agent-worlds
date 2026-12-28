@@ -11,6 +11,8 @@ import TerminalPanel from './components/TerminalPanel.vue'
 import HelpOverlay from './components/HelpOverlay.vue'
 import NewTaskDialog from './components/NewTaskDialog.vue'
 import WorldsPanel from './components/WorldsPanel.vue'
+import PhoneBar from './components/PhoneBar.vue'
+import PhoneSession from './components/PhoneSession.vue'
 import PhoneDialog from './components/PhoneDialog.vue'
 import DevicesPage from './components/DevicesPage.vue'
 import PutInWorldDialog from './components/PutInWorldDialog.vue'
@@ -18,10 +20,10 @@ import MoveSessionDialog from './components/MoveSessionDialog.vue'
 import RecentDialog from './components/RecentDialog.vue'
 import CaptureDialog from './components/CaptureDialog.vue'
 import { waitingCount } from './captures'
-import { leaveOverlay, pop } from './motion'
+import { leaveOverlay, pop, reduced, slideIn } from './motion'
 import { prefs, toggleMute, toggleNotifications, notifySupported } from './notify'
-import { state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
-import { routeKey, isTypingTarget, isControlTarget, defaultWorld, needSplit } from './logic'
+import { state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
+import { routeKey, isTypingTarget, isControlTarget, defaultWorld, nameOf, needSplit } from './logic'
 
 const help = ref(false)
 const worldsPanel = ref<InstanceType<typeof WorldsPanel> | null>(null)
@@ -29,13 +31,8 @@ const newTaskWorld = ref<string | null>(null)
 const newTaskRun = ref(false)
 /** Opened from a room's own button: its world is the answer, not a guess. */
 const newTaskFixed = ref(false)
-type Tab = 'chats' | 'rooms' | 'term'
+type Tab = 'chats' | 'rooms'
 const tab = ref<Tab>('chats')
-const mq = matchMedia('(max-width: 699px)')
-const phone = ref(mq.matches)
-const onMq = () => { phone.value = mq.matches }
-const showTab = (t: Tab) => !phone.value || tab.value === t
-watch(termFocusTick, () => { if (phone.value) tab.value = 'term' })
 // Full height layout (wide windows): the world beside the terminal or chat, split where you drag the divider; Needs you and the details float.
 const wq = matchMedia('(min-width: 1000px)')
 const wide = ref(wq.matches)
@@ -61,29 +58,69 @@ function onSplitKey(e: KeyboardEvent) {
   if (!step) return
   e.preventDefault(); e.stopPropagation(); ui.split = clampSplit(ui.split + step)
 }
-const tabs = computed<[Tab, string][]>(() => [['chats', 'Chats'], ['rooms', 'Rooms'], ['term', 'Terminal']])
-// On a phone a chat opens over the list, like a messaging app; it gets a history entry so Back closes it, not the app.
+// On a phone a session opens over the page, like a messaging app, with its chat, terminal, changes and details one tap apart.
+// It gets a history entry so Back closes it, not the app.
 const chatOpen = ref(false)
+function openOnPhone(v: PhoneView) {
+  ui.phoneView = selected.value?.ghost ? 'details' : v
+  if (!chatOpen.value) { chatOpen.value = true; history.pushState({ awChat: true }, '') }
+}
 watch(chatTick, async () => {
   // One column (tablet, narrow window): the chat sits below the list, so bring it into view.
   if (!phone.value) { await nextTick(); document.querySelector('.chat')?.scrollIntoView({ block: 'nearest' }); return }
-  tab.value = 'chats'
-  if (!chatOpen.value) { chatOpen.value = true; history.pushState({ awChat: true }, '') }
+  // A person's card opens another view than the chat, set right after this tick was bumped: keep that one.
+  openOnPhone(ui.phoneView)
+}, { flush: 'post' })
+watch(chatTick, () => { ui.phoneView = 'chat' }, { flush: 'sync' })
+watch(termFocusTick, () => { if (phone.value) openOnPhone('term') })
+// "Changes" anywhere on a phone is the open session's Changes view.
+watch(() => ui.changes, (id) => { if (!phone.value || !id) return; ui.changes = null; select(id); openOnPhone('changes') })
+const PANEL: Record<PhoneView, string> = { chat: '.main-col > .chat', term: '.main-col > .term:not(.chat)', changes: '.ph-changes', details: '#needs-panel > .panel:last-child' }
+const ORDER: PhoneView[] = ['chat', 'term', 'changes', 'details']
+/** The view you picked slides in from its side of the switch; a session slides in from the end. */
+watch([chatOpen, () => ui.phoneView], async ([open, v], [was, before]) => {
+  if (!phone.value || !open) return
+  await nextTick()
+  slideIn(document.querySelectorAll(was ? PANEL[v] : `.ph-session, ${PANEL[v]}`), was ? ORDER.indexOf(v) - ORDER.indexOf(before) : 1)
 })
-function closeChat() { if (history.state?.awChat) history.back(); else chatOpen.value = false }
+let leaving = false
+/** Also takes away the entries of a menu, window or picture open over the chat, in one step. */
+function closeChat() {
+  if (!chatOpen.value || leaving) return
+  const h = history.state
+  if (!h?.awChat) { chatOpen.value = false; return }
+  leaving = true
+  history.go(-1 - [h.awSheet, h.awDialog, h.awViewer].filter(Boolean).length)
+}
 // A reload keeps the history entry but not the open chat: without this, Back would first land on that stale entry.
 if (history.state?.awChat) history.replaceState(null, '')
 // Back from a picture opened in the chat lands on the chat's own entry: it stays open.
-const onPop = () => { if (!history.state?.awChat) chatOpen.value = false }
-watch(tab, (t) => { if (t !== 'chats' && chatOpen.value) closeChat() })
+const onPop = () => {
+  leaving = false
+  if (dialogEntry && !history.state?.awDialog) { dialogEntry = false; if (!dismissDialogs()) pushDialog() }
+  else if (!dialogEntry && history.state?.awDialog) return history.back() // left behind by a window that opened a chat
+  if (!history.state?.awChat) chatOpen.value = false
+}
 // Phone: the Chats tab is the list or one chat. Wide: World or Chats on the left, a chat or the terminal beside it.
-const listShown = computed(() => (phone.value ? tab.value === 'chats' && !chatOpen.value : ui.left === 'chats'))
-const chatShown = computed(() => (phone.value ? tab.value === 'chats' && chatOpen.value : ui.pane === 'chat'))
+const listShown = computed(() => (phone.value ? tab.value === 'chats' : ui.left === 'chats'))
+const chatShown = computed(() => (phone.value ? chatOpen.value : ui.pane === 'chat'))
+// The open session ended: the page picks another one, and what you type next must not reach it. Back to the list instead.
+let openIs: { id: string; name: string } | null = null
+watch([chatOpen, selected, () => state.pending], () => {
+  if (!phone.value || !chatOpen.value) { openIs = null; return }
+  const now = selected.value
+  if (!now) { if (!state.pending) closeChat() } // with a wait on: its terminal may be starting its next conversation (/clear)
+  else if (openIs && now.id !== openIs.id && state.autoSelected) { showToast(`${openIs.name} has ended.`); closeChat() }
+  else openIs = { id: now.id, name: nameOf(now) }
+})
+const chatList = ref<InstanceType<typeof ChatList> | null>(null)
+/** The tab you are on again: back to its top, and Chats to the whole list. */
+function goTab(t: Tab) { if (tab.value === t) chatList.value?.showAll(); if (tab.value !== t) { tab.value = t; void nextTick(() => scrollTo(0, 0)) } else scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }) }
 /** A chat opened from a person's card slides in over the page instead of taking the pane. */
 const chatDrawer = computed(() => ui.chatDrawer && !!selected.value && !selected.value.ghost)
 // Selecting a plain-terminal session (no chat) closes the drawer, so it does not pop back for the next one.
 watch(selected, (s) => { if (!s || s.ghost) ui.chatDrawer = false })
-const termShown = computed(() => (phone.value ? tab.value === 'term' : ui.pane === 'term'))
+const termShown = computed(() => (phone.value ? chatOpen.value && ui.phoneView === 'term' : ui.pane === 'term'))
 
 function openNewTask(worldId?: string, run = false) {
   newTaskRun.value = run
@@ -93,7 +130,6 @@ function openNewTask(worldId?: string, run = false) {
   else if (c.kind === 'pick') newTaskWorld.value = ''
   else ui.worldsOpen = true // no worlds yet: creating one is the next step
 }
-const menuOpen = ref(false)
 const updating = ref(false)
 const recovering = ref(false)
 const dismissing = ref(false)
@@ -121,13 +157,12 @@ async function onDismissRecovery() {
   for (const s of [...state.recoverable]) await dismissRecovery(s.id)
   dismissing.value = false
 }
-watch(phone, () => { menuOpen.value = false })
+watch(phone, () => { if (chatOpen.value) closeChat() })
 async function onNotify() {
   const r = await toggleNotifications()
   if (r === 'denied') showToast('Notifications are blocked. Allow them in the browser site settings.')
   else showToast(r === 'on' ? 'Notifications on. You will get one when a session needs you and this tab is hidden.' : 'Notifications off.')
 }
-function onCtrlClick(e: MouseEvent) { if (phone.value && (e.target as HTMLElement).closest('button')) menuOpen.value = false }
 function onMute() { toggleMute(); showToast(prefs.muted ? 'Sounds muted.' : 'Sounds on.') }
 const split = computed(() => needSplit(needsYou.value))
 const shown = computed(() => groups.value.filter((g) => state.filter === 'all' || g.world.id === state.filter))
@@ -139,6 +174,23 @@ const numbers = computed<Record<string, number>>((prev) => {
 const count = (st: string) => sessionList.value.filter((s) => s.state === st).length
 
 const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentOpen || ui.worldsOpen || ui.phoneOpen || ui.devicesOpen || ui.putSession !== null || ui.moveSession !== null || ui.changes !== null
+function closeDialogs() { help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
+// Phone: a window is a page there, so it gets a history entry and Back closes it.
+const capture = ref<InstanceType<typeof CaptureDialog> | null>(null)
+let dialogEntry = false
+function pushDialog() { dialogEntry = true; history.pushState({ ...history.state, awDialog: true }, '') }
+/** False when it has to stay: a recording is running. */
+function dismissDialogs(): boolean {
+  if (ui.captureOpen && capture.value?.dismiss() === false) return false
+  closeDialogs()
+  return true
+}
+watch(() => phone.value && (dialogOpen() || ui.captureOpen), (open) => {
+  if (!open) { if (dialogEntry) { dialogEntry = false; if (history.state?.awDialog) history.back() } return }
+  // Opened from a menu: that menu's own entry leaves first.
+  if (!history.state?.awSheet) return pushDialog()
+  window.addEventListener('popstate', () => { if (dialogOpen() || ui.captureOpen) pushDialog() }, { once: true })
+})
 function onKey(e: KeyboardEvent) {
   const a = routeKey({
     key: e.key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey,
@@ -160,7 +212,7 @@ function onKey(e: KeyboardEvent) {
   else if (ui.worldsOpen && worldsPanel.value?.escape()) return
   else if (chatDrawer.value && !dialogOpen()) ui.chatDrawer = false
   else if (ui.needsOpen && !dialogOpen()) ui.needsOpen = false
-  else { menuOpen.value = false; help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
+  else closeDialogs()
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -173,27 +225,24 @@ watch(() => state.toast?.n, () => {
 // If the filtered world disappears, show everything again.
 watch(groups, (g) => { if (state.filter !== 'all' && !g.some((x) => x.world.id === state.filter)) state.filter = 'all' })
 
-onMounted(() => { connect(); startClock(); window.addEventListener('keydown', onKey); window.addEventListener('popstate', onPop); mq.addEventListener('change', onMq); wq.addEventListener('change', onWq); document.addEventListener('pointerdown', onOutside) })
-onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('popstate', onPop); mq.removeEventListener('change', onMq); wq.removeEventListener('change', onWq); document.removeEventListener('pointerdown', onOutside) })
+onMounted(() => { connect(); startClock(); window.addEventListener('keydown', onKey); window.addEventListener('popstate', onPop); wq.addEventListener('change', onWq); document.addEventListener('pointerdown', onOutside) })
+onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('popstate', onPop); wq.removeEventListener('change', onWq); document.removeEventListener('pointerdown', onOutside) })
 </script>
 
 <template>
   <div class="wrap">
-    <header class="top">
+    <header v-if="!phone" class="top">
       <h1 class="brand"><i aria-hidden="true" />Agent Worlds</h1>
       <div class="stats" aria-label="Summary">
-        <template v-if="!phone">
-          <span class="stat opt"><b>{{ sessionList.length }}</b> sessions</span>
-          <span class="stat"><span class="dot working" /><b>{{ count('working') }}</b> working</span>
-        </template>
+        <span class="stat opt"><b>{{ sessionList.length }}</b> sessions</span>
+        <span class="stat"><span class="dot working" /><b>{{ count('working') }}</b> working</span>
         <span class="stat need"><span class="dot waiting" /><b>{{ split.waiting }}</b> waiting on you · <b>{{ split.review }}</b> failed</span>
-        <span v-if="!phone" class="stat opt"><span class="dot" /><b>{{ count('idle') }}</b> idle</span>
+        <span class="stat opt"><span class="dot" /><b>{{ count('idle') }}</b> idle</span>
       </div>
-      <button v-if="!phone" class="hdr-btn cap-btn" title="Record or upload a voice note or meeting; review the to-dos found in it and file them as issues" @click="ui.captureOpen = true">
+      <button class="hdr-btn cap-btn" title="Record or upload a voice note or meeting; review the to-dos found in it and file them as issues" @click="ui.captureOpen = true">
         <i class="cap-mic" aria-hidden="true" />Capture<span v-if="captureWaiting" class="count" :aria-label="`${captureWaiting} waiting`">{{ captureWaiting }}</span>
       </button>
-      <button v-if="phone" class="hdr-btn more" aria-label="Menu" aria-haspopup="true" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">⋯</button>
-      <div v-show="!phone || menuOpen" :class="['ctrl', { menu: phone }]" @click="onCtrlClick">
+      <div class="ctrl">
         <nav class="filters" aria-label="Show world">
           <button :aria-pressed="state.filter === 'all'" @click="state.filter = 'all'">All worlds</button>
           <button v-for="g in groups" :key="g.world.id" :aria-pressed="state.filter === g.world.id" @click="state.filter = g.world.id">{{ g.world.name }}</button>
@@ -206,7 +255,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
             <option value="illustrated">Illustrated</option>
           </select>
         </label>
-        <label v-if="!phone" class="world-design" title="Full height: the world and the terminal or chat side by side at full height; Needs you and the details open from a button">Layout
+        <label class="world-design" title="Full height: the world and the terminal or chat side by side at full height; Needs you and the details open from a button">Layout
           <select v-model="ui.layout" class="hdr-btn" aria-label="Layout">
             <option value="full">Full height</option>
             <option value="stacked">Stacked</option>
@@ -236,14 +285,6 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
       <p v-if="recoverReasons.length" class="err">Could not resume: {{ recoverReasons.join('; ') }}. <b>Dismiss reminder</b> keeps the conversation in Recent sessions.</p>
     </div>
     <p v-if="!state.loaded" class="loading">Waiting for the server…</p>
-    <div v-if="phone && state.loaded" class="tabrow">
-      <nav class="tabs" aria-label="View">
-        <button v-for="[t, label] in tabs" :key="t" :aria-pressed="tab === t" @click="tab = t">{{ label }}<span v-if="t === 'chats' && needsYou.length" class="count">{{ needsYou.length }}</span></button>
-      </nav>
-      <button class="hdr-btn cap-btn cap-tab" @click="ui.captureOpen = true">
-        <i class="cap-mic" aria-hidden="true" />Capture<span v-if="captureWaiting" class="count">{{ captureWaiting }}</span>
-      </button>
-    </div>
     <nav v-if="!phone && state.loaded" class="views" aria-label="Show">
       <button :aria-pressed="ui.left === 'world'" @click="ui.left = 'world'">World</button>
       <button :aria-pressed="ui.left === 'chats'" @click="ui.left = 'chats'">Chats<span v-if="needsYou.length" class="count">{{ needsYou.length }}</span></button>
@@ -254,8 +295,13 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     </nav>
     <div v-if="state.loaded" :class="['layout', { full: fullLayout }]">
       <div ref="mainCol" :class="['main-col', { 'chats-mode': !phone && ui.left === 'chats', split: sideBySide }]" :style="sideBySide ? { '--split': `${ui.split}%` } : undefined">
-        <ChatList v-if="listShown" @new-task="ui.pane = 'chat'; openNewTask()" />
+        <ChatList v-if="listShown" ref="chatList" @new-task="ui.pane = 'chat'; openNewTask()" />
         <section v-show="phone ? tab === 'rooms' : ui.left === 'world'" :class="['worlds', ui.worldDesign, { single: state.filter !== 'all' || shown.length === 1, campus: ui.worldDesign === 'illustrated' && state.filter === 'all' && shown.length > 1 }]" aria-label="Worlds">
+          <div v-if="phone" class="ph-title"><h1>Rooms</h1></div>
+          <nav v-if="phone && groups.length > 1" class="chat-worlds" aria-label="Show world">
+            <button :aria-pressed="state.filter === 'all'" @click="state.filter = 'all'">All</button>
+            <button v-for="g in groups" :key="g.world.id" :aria-pressed="state.filter === g.world.id" :style="{ '--tint': g.world.color }" @click="state.filter = g.world.id">{{ g.world.name }}</button>
+          </nav>
           <div v-if="!state.worlds.length" class="empty-world">
             <h2>Create your first world</h2>
             <p class="why">A world is a named group of repos. Its sessions get their own room.</p>
@@ -265,14 +311,19 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
           <WorldConnections v-if="ui.worldDesign === 'illustrated' && state.filter === 'all' && shown.length > 1 && shown.length <= 6" :worlds="shown.map(g => g.world.id)" />
         </section>
         <div v-if="sideBySide" class="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the world and the terminal" tabindex="0" :aria-valuenow="ui.split" aria-valuemin="25" aria-valuemax="75" title="Drag to resize" @pointerdown="onSplitDown" @keydown="onSplitKey" @dblclick="ui.split = 45" />
-        <ChatView v-if="chatShown && !chatDrawer" :back="phone" @back="closeChat" />
+        <ChatView v-if="chatShown && !chatDrawer" :class="{ 'ph-off': phone && ui.phoneView !== 'chat' }" />
         <TerminalPanel v-show="termShown" />
       </div>
       <aside id="needs-panel" :class="{ floating: fullLayout, open: ui.needsOpen }" :aria-label="fullLayout ? 'Needs you and details' : undefined">
-        <Inbox v-show="!phone && (fullLayout || ui.left !== 'chats')" />
-        <Detail v-show="showTab('term')" />
+        <Inbox v-if="!phone" v-show="fullLayout || ui.left !== 'chats'" />
+        <Detail v-show="!phone || (chatOpen && ui.phoneView === 'details')" />
       </aside>
     </div>
+    <template v-if="phone && state.loaded">
+      <PhoneSession v-if="chatOpen" @back="closeChat" />
+      <ChangesDialog v-if="chatOpen && ui.phoneView === 'changes' && selected" :id="selected.id" :key="selected.id" embedded />
+      <PhoneBar v-if="!chatOpen" :tab="tab" :captures="captureWaiting" @go="goTab" @new="ui.pane = 'chat'; openNewTask()" @new-run="ui.pane = 'chat'; openNewTask(undefined, true)" @mute="onMute" @notify="onNotify" />
+    </template>
     <HelpOverlay v-if="help" @close="help = false" />
     <WorldsPanel v-if="ui.worldsOpen" ref="worldsPanel" @close="ui.worldsOpen = false" />
     <PhoneDialog v-if="ui.phoneOpen" @close="ui.phoneOpen = false" @devices="ui.phoneOpen = false; ui.devicesOpen = true" />
@@ -290,7 +341,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.rem
     </Transition>
     <ChangesDialog v-if="ui.changes" :id="ui.changes" @close="ui.changes = null" />
     <RecentDialog v-if="ui.recentOpen" @close="ui.recentOpen = false" />
-    <Transition :css="false" @leave="leaveOverlay"><CaptureDialog v-if="ui.captureOpen" @close="ui.captureOpen = false" /></Transition>
+    <Transition :css="false" @leave="leaveOverlay"><CaptureDialog v-if="ui.captureOpen" ref="capture" @close="ui.captureOpen = false" /></Transition>
     <NewTaskDialog v-if="newTaskWorld !== null" :world-id="newTaskWorld" :run="newTaskRun" :fixed-world="newTaskFixed" @close="newTaskWorld = null" />
     <div :class="['toast', { on: toastOn }]" role="status">{{ state.toast?.text }}</div>
   </div>

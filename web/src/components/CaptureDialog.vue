@@ -107,7 +107,8 @@ async function discard(id: string) {
 
 function close() { if (phase.value === 'recording') stopRecording(false); emit('close') }
 /** Esc and a click outside never throw a recording away: only Stop, Cancel or × end one. */
-function dismiss() { if (phase.value !== 'recording' && phase.value !== 'starting') close() }
+function dismiss(): boolean { if (phase.value === 'recording' || phase.value === 'starting') return false; close(); return true }
+defineExpose({ dismiss })
 const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 let motion: ReturnType<typeof openOverlay> = null

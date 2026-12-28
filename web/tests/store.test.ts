@@ -153,7 +153,7 @@ describe('applyMessage alerts', () => {
   })
 })
 
-import { claimPending } from '../src/store'
+import { arrived, claimPending } from '../src/store'
 describe('claimPending', () => {
   const s = mk('n', { tmux: { session: 'aw-n', pane: '%1' } })
   it('claims the matching tmux session once, within 60s', () => {
@@ -177,6 +177,18 @@ describe('claimPending', () => {
     st.pending = { tmux: 'aw-n', until: Date.now() + 60000 }
     applyMessage(st, { type: 'session', session: s })
     expect(st.selectedId).toBe('n')
+  })
+  it('says a session arrived only when it did, not when the wait after ending one ran out', () => {
+    const st = newState()
+    const msg = { type: 'session', session: s } as const
+    applyMessage(st, { type: 'snapshot', worlds, sessions: [mk('a')] })
+    const waiting = st.pending = { tmux: 'aw-n', until: Date.now() + 60000 }
+    applyMessage(st, msg)
+    expect(arrived(st, waiting, msg)).toBe(true)
+    const late = st.pending = { tmux: 'aw-gone', until: Date.now() - 1 }
+    applyMessage(st, msg) // any update after the deadline clears the wait
+    expect(st.pending).toBeNull()
+    expect(arrived(st, late, msg)).toBe(false)
   })
 })
 

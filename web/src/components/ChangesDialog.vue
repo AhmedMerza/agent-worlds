@@ -4,8 +4,8 @@ import type { ChangedFile } from '../types'
 import { baseName, changeSummary, diffLines, fileStepKey, isViewed, nameOf, sharedFiles, splitRows } from '../logic'
 import { sessionChanges, sessionFileDiff, setViewed, state } from '../store'
 
-/** What one session changed since it started: files on the left, the picked file's diff on the right (one at a time on a phone). */
-const props = defineProps<{ id: string }>()
+/** What one session changed since it started: files on the left, the picked file's diff on the right (one at a time on a phone). `embedded`: a view of the phone's open session, not a dialog. */
+const props = defineProps<{ id: string; embedded?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const s = computed(() => state.sessions[props.id])
 const files = computed(() => s.value?.changes?.files ?? [])
@@ -23,6 +23,7 @@ onMounted(async () => {
   const r = await sessionChanges(props.id)
   loading.value = false
   if (!r.ok) error.value = r.error
+  if (props.embedded) return // the list first: it is a view you came to look through
   pick(order.value.find((f) => s.value && !isViewed(s.value, f)) ?? order.value[0] ?? null)
 })
 
@@ -83,9 +84,9 @@ const STATUS = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' } as cons
 </script>
 
 <template>
-  <div class="overlay ch-overlay" @click.self="emit('close')">
-    <div :class="['dialog', 'changes', { reading: picked }]" role="dialog" aria-modal="true" :aria-label="`Changes in ${s ? nameOf(s) : 'this session'}`">
-      <header class="ch-head">
+  <div :class="embedded ? 'ph-changes' : 'overlay ch-overlay'" @click.self="emit('close')">
+    <div :class="['dialog', 'changes', { reading: picked }]" :role="embedded ? 'region' : 'dialog'" :aria-modal="embedded ? undefined : true" :aria-label="`Changes in ${s ? nameOf(s) : 'this session'}`">
+      <header v-if="!embedded" class="ch-head">
         <div>
           <h2>Changes<template v-if="s"> · {{ nameOf(s) }}</template></h2>
           <p class="why">

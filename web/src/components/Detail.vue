@@ -2,10 +2,11 @@
 import { copyText } from '../clipboard'
 import { computed } from 'vue'
 import { nameOf, teamOf, stateLabel, ctxColor, ctxLevel, UNSORTED, nowText, isTouch, ageText, agentName, changeSummary } from '../logic'
-import { selected, worldOf, focusTerminal, askClaude, showToast, ui, state, runOf, teamRoles } from '../store'
+import { selected, worldOf, focusTerminal, askClaude, showToast, ui, state, runOf, teamRoles, phone } from '../store'
 import ReportsTo from './ReportsTo.vue'
 import ResumeButton from './ResumeButton.vue'
 import ContinueIn from './ContinueIn.vue'
+import Catchup from './Catchup.vue'
 import RunCard from './RunCard.vue'
 import { tokenText, usageTotal } from '../hq'
 
@@ -40,7 +41,8 @@ async function copyAttach() {
     <div v-else class="detail">
       <p v-if="s.setup?.state === 'running'" class="why">Worktree setup is running before the agent starts. Watch its output in the terminal.</p>
       <p v-else-if="s.state === 'starting'" class="why">{{ s.agent === 'gemini' ? 'Gemini may be asking for your API key or to trust this folder.' : s.agent === 'agy' ? 'Antigravity may be asking you to sign in with Google or to trust this folder.' : `${agentName(s)} may be asking to trust this folder.` }} Answer below in the terminal.</p>
-      <div class="d-head"><h3>{{ nameOf(s) }}</h3><span :class="['pill', s.state]">{{ stateLabel(s, state.now) }}</span></div>
+      <Catchup v-if="phone" :key="s.id" :s="s" />
+      <div v-if="!phone" class="d-head"><h3>{{ nameOf(s) }}</h3><span :class="['pill', s.state]">{{ stateLabel(s, state.now) }}</span></div>
       <p class="path">{{ world?.name }}<template v-if="s.branch || s.worktree"> · {{ s.worktree ? 'worktree on' : 'branch' }} {{ s.branch ?? 'unknown' }}</template></p>
       <p v-if="(s.agent && s.agent !== 'claude') || s.via" class="path">Runs on {{ agentName(s) }}<template v-if="s.via"> · {{ s.via }}</template></p>
       <p v-if="teamRoles[s.id]" class="path">{{ teamRoles[s.id] }}<template v-if="s.parent"> · on the {{ teamOf(s, state.sessions) }}</template></p>
@@ -75,8 +77,8 @@ async function copyAttach() {
         <span class="why">Or run <code>agent-worlds attach</code> to pick one, e.g. from Ghostty.</span>
       </div>
       <div class="actions">
-        <button class="btn" @click="focusTerminal">Open in terminal</button>
-        <button v-if="s.changes" class="btn" @click="ui.changes = s.id">Changes</button>
+        <button v-if="!phone" class="btn" @click="focusTerminal">Open in terminal</button>
+        <button v-if="s.changes && !phone" class="btn" @click="ui.changes = s.id">Changes</button>
         <button class="btn" @click="ui.recentRepo = s.repo; ui.recentOpen = true">Past sessions here</button>
         <button v-if="world?.id === UNSORTED.id" class="btn" @click="ui.putSession = s.id">Put {{ s.repoName }} in a world…</button>
         <button v-else-if="state.worlds.length > 1" class="btn" @click="ui.moveSession = s.id">Move to another world…</button>

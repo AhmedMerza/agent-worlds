@@ -152,7 +152,6 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
 .reply{display:flex;gap:6px}
 .reply-in{flex:1;min-width:0;font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px 9px}
 .reply-in:focus{outline:2px solid var(--ink);outline-offset:1px}
-.tabs{display:none}
 .room-btn{margin-left:auto;font:inherit;font-size:12.5px;color:var(--ink);background:var(--panel-2);border:1px solid var(--line);border-radius:4px;padding:2px 9px;cursor:pointer}
 .room-btn:hover{border-color:var(--muted)}
 .warn{color:var(--wait);font-weight:700;font-size:12.5px}
@@ -164,12 +163,6 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
 .err{color:var(--err);font-size:13.5px;margin:0}
 .catch-wait{padding:10px 14px;margin:0;border-bottom:1px solid var(--line);background:var(--panel);font-size:13px;color:var(--muted);font-style:italic}
 .hdr-btn[aria-pressed="true"]{color:var(--ink);border-color:var(--muted)}
-@media (max-width:699px){
-  .tabs{display:flex;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px;position:sticky;top:0;z-index:5}
-  .tabs button{flex:1;font:inherit;font-size:14px;color:var(--muted);background:none;border:0;border-radius:4px;padding:8px 6px;cursor:pointer}
-  .tabs button[aria-pressed="true"]{background:var(--panel-2);color:var(--ink)}
-  .tabs .count{margin-left:4px}
-}
 pre.diff{max-height:320px;overflow:auto}
 .catch-run{grid-column:1/-1;margin:0;color:var(--muted);font-style:italic;font-size:13px}
 .catch-act{grid-column:1/-1;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -315,18 +308,6 @@ pre.diff{max-height:320px;overflow:auto}
   .brand{flex:none;white-space:nowrap}
 }
 @media (min-width:1000px){.top{flex-wrap:nowrap}.stats{flex-wrap:nowrap}}
-@media (max-width:699px){
-  .top{position:relative;flex-wrap:nowrap;gap:10px}
-  .brand{flex:none}
-  .stats{flex:1;justify-content:flex-end;min-width:0}
-  .stat.need{font-size:12px;padding:0}
-  .brand{font-size:19px;gap:6px}.brand i{margin-right:2px}
-  .hdr-btn.more{font-size:18px;line-height:1;padding:6px 12px;min-width:44px;min-height:40px}
-  .ctrl.menu{position:absolute;right:0;top:100%;margin-top:6px;z-index:8;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:min(280px,100%);box-shadow:0 8px 28px rgba(0,0,0,.5)}
-  .ctrl.menu .filters{margin:0;flex-direction:column;overflow:visible}
-  .ctrl.menu .hdr-btn{text-align:left;min-height:40px}
-  .ctrl.menu .hdr-btn kbd{display:inline}
-}
 @media (min-width:2200px){.worlds{align-content:start;grid-auto-rows:max-content}}
 .dialog.phone{max-width:560px}
 .dialog.phone .route{border-top:1px dashed var(--line);padding-top:12px;margin-top:12px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
@@ -511,12 +492,6 @@ pre.diff{max-height:320px;overflow:auto}
   .layout > .chats{align-self:stretch;min-height:0}
 }
 /* On a phone an open chat takes the whole screen, like a messaging app. */
-@media (max-width:699px){
-  .chat{position:fixed;inset:0;z-index:20;height:100dvh;border-radius:0;border-left:0;border-right:0}
-  .chat-world{display:none}
-  .chats > h3 .hint{flex-basis:100%;order:3;margin-left:0}
-  .chat-new{margin-left:auto}
-}
 
 /* Illustrated worlds only; the surrounding application layout stays unchanged. */
 .world-connections{display:none;position:absolute;left:0;top:0;pointer-events:none;z-index:0;overflow:visible}
@@ -612,7 +587,7 @@ pre.diff{max-height:320px;overflow:auto}
 .hq-drawer-enter-from,.hq-drawer-leave-to{transform:translateX(calc(100% + 28px));opacity:0}
 @media (prefers-reduced-motion:reduce){.hq-drawer-enter-active,.hq-drawer-leave-active,.hq-card{transition:none;animation:none}}
 /* Phone: a bottom sheet; the person stays in view above it. */
-@media (max-width:699px){.hq-drawer-x{left:auto;right:12px;top:auto;bottom:76px}.hq-card{left:10px;right:10px;bottom:10px;width:auto;max-height:60vh;animation-name:hq-sheet}.hq-drawer{top:10px;right:10px;bottom:10px;left:10px;width:auto}}
+@media (max-width:699px),(max-height:480px) and (pointer:coarse){.hq-drawer-x{left:auto;right:12px;top:auto;bottom:76px}.hq-card{left:10px;right:10px;bottom:10px;width:auto;max-height:60vh;animation-name:hq-sheet}.hq-drawer{top:10px;right:10px;bottom:10px;left:10px;width:auto}}
 @keyframes hq-sheet{from{opacity:0;transform:translateY(32px)}}
 /* Full height layout: the world and the terminal/chat side by side, with a divider to drag; the right column floats. */
 /* The terminal keeps room for ~55 columns however far the divider goes; the world keeps 320px. */
@@ -792,13 +767,6 @@ pre.diff{max-height:320px;overflow:auto}
 .cap-live::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:cap-ring 1.4s cubic-bezier(.22,.61,.36,1) infinite}
 @keyframes cap-ring{from{transform:scale(1);opacity:.6}to{transform:scale(2.6);opacity:0}}
 @media (prefers-reduced-motion:reduce){.cap-live::after{animation:none;opacity:0}.cap-move,.dialog.capture .btn{transition:none}}
-/* Phone: the header has no room left, so Capture sits at the end of the tab row (one tap, nothing squeezed). */
-@media (max-width:699px){
-  .tabrow{display:flex;gap:6px;position:sticky;top:0;z-index:5}
-  .tabrow .tabs{flex:1;min-width:0;position:static}
-  .hdr-btn.cap-tab{flex:none;min-height:44px;justify-content:center;padding:0 12px;border-radius:6px;font-size:14px;color:var(--ink)}
-  .tabrow .tabs button{padding-inline:4px}
-}
 
 /* Devices page: signed-in browsers and phones, with a phone's live screen. */
 .devices{position:fixed;inset:0;z-index:44;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
@@ -915,3 +883,116 @@ pre.diff{max-height:320px;overflow:auto}
 @media (prefers-reduced-motion:reduce){.devices .btn,.dev-row,.pscreen-frame canvas{transition:none}.confirm,.viewer,.viewer-box:not(.zoomed) img{animation:none}}
 @media (max-width:379px){.top .brand{font-size:15px;gap:5px}.top .stat{font-size:11.5px;gap:4px}}
 @media (max-width:339px){.top .stat.need{display:none}}
+
+/* Phone: a bar at the bottom, and an open session over the page (PhoneBar, PhoneSession, PhoneSheet). Same query as `phone` in store.ts. */
+.ph-off{visibility:hidden}
+@media (max-width:699px),(max-height:480px) and (pointer:coarse){
+  body{padding-block:max(6px,env(safe-area-inset-top,0px)) calc(108px + env(safe-area-inset-bottom,0px))}
+  :root:has(.ph-session){overflow:hidden}
+  .ph-title{display:flex;align-items:center;gap:10px;min-height:56px;padding-inline:4px 0}
+  .ph-title h1{flex:1;margin:0;font:700 26px/1.2 var(--f-display)}
+  .ph-title .reply-in{font-size:16px;min-height:44px}
+  .ph-title button,.ph-head > button{all:unset;box-sizing:border-box;flex:none;width:44px;height:44px;display:grid;place-items:center;border-radius:12px;cursor:pointer}
+  .ph-title button{background:var(--panel)}
+  :is(.ph-title,.ph-head,.ph-bar) svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  :is(.ph-title,.ph-head,.ph-bar,.ph-seg,.ph-list) button:focus-visible,.ph-sheet button:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+  .panel.chats{background:none;border:0;border-radius:0;gap:0}
+  .chats .chat-rows{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .chats .chat-rows > li:last-child .chat-row{border-bottom:0}
+  .chat-worlds{padding:0 0 10px;margin-inline:-10px;padding-inline:10px;border:0}
+  .chat-worlds button{min-height:44px;font-size:14px;color:#b3bac6}
+  .chat-worlds .chat-needs{--tint:var(--wait);flex:none}
+  .chat-worlds .chat-needs b{color:var(--wait);margin-left:4px}
+  .chats .empty{padding:24px 6px}
+  .ph-needs .cards{display:flex;flex-direction:column;gap:10px;padding:0}
+  .ph-needs .card{border:1px solid var(--line);border-inline-start:4px solid var(--tint);border-radius:10px;background:var(--panel);padding:14px}
+  .ph-needs .card .btn{min-height:44px;font-size:15px}
+  .ph-needs .card .actions{gap:10px}
+  /* Beside "Always allow…" while that is folded; under it once it opens. */
+  .ph-needs .card{position:relative}
+  .ph-needs .card:has(details.scope){padding-bottom:10px}
+  .ph-needs details.scope > summary{min-height:44px;display:flex;align-items:center;width:fit-content}
+  .ph-needs .ph-open{align-self:end;margin-inline-start:auto;display:block}
+  .ph-needs .card:has(details.scope:not([open])) .ph-open{margin-top:-52px}
+  .ph-needs.settling .cards{pointer-events:none}
+
+  .ph-bar{position:fixed;z-index:15;inset-inline:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));max-width:480px;margin-inline:auto;height:64px;padding:5px;border-radius:32px;background:var(--panel-2);border:1px solid #3a4456;box-shadow:0 14px 34px -8px #000c;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+  .ph-bar::before{content:"";position:fixed;z-index:-1;inset-inline:0;bottom:0;height:calc(110px + env(safe-area-inset-bottom,0px));background:linear-gradient(transparent,var(--bg) 60%);pointer-events:none}
+  .ph-bar::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--panel-2)}
+  .ph-bar button{all:unset;box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;line-height:1.2;color:#b3bac6;cursor:pointer;border-radius:27px;-webkit-tap-highlight-color:transparent;transition:color .15s}
+  .ph-bar button[aria-current],.ph-bar button[aria-expanded="true"]{color:var(--ink);font-weight:700}
+  .ph-bar button :is(svg,span){transition:transform .18s cubic-bezier(.22,.61,.36,1)}
+  .ph-bar button:active svg,.ph-bar .ph-new:active span{transform:scale(.9)}
+  .ph-bar .ph-ind{position:absolute;inset-block:5px;inset-inline-start:5px;width:calc((100% - 10px)/5);border-radius:27px;background:#343e50;transform:translateX(calc(var(--at)*100%*var(--dir,1)));transition:transform .32s cubic-bezier(.22,.61,.36,1)}
+  :is(.ph-bar,.ph-seg):dir(rtl){--dir:-1}
+  .ph-new span{width:48px;height:48px;border-radius:50%;background:var(--wait);color:var(--dark-ink);display:grid;place-items:center}
+  .ph-bar .ph-new svg{width:26px;height:26px}
+  .ph-badge{position:absolute;top:4px;inset-inline-start:calc(50% + 5px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--wait);color:var(--dark-ink);font:700 11px/16px var(--f-body);text-align:center;box-shadow:0 0 0 2px var(--panel-2)}
+  /* At the top: at the bottom it covered the next request's buttons. */
+  .toast{z-index:50;bottom:auto;top:calc(8px + env(safe-area-inset-top,0px))}
+  /* Windows cover the bar and an open session, and keep their last row of buttons in reach. */
+  .overlay{z-index:43;padding:10px}
+  .overlay .btn{min-height:44px}
+  .overlay > .dialog > .actions:last-child{position:sticky;bottom:-18px;margin:12px -20px -18px;padding:10px 20px 12px;background:var(--panel);border-top:1px solid var(--line);z-index:1}
+  .overlay > .dialog > .why + .actions{margin-top:12px}
+
+  :root{--ph-top:108px}
+  .ph-session{position:fixed;z-index:21;inset:0 0 auto;height:var(--ph-top);background:var(--panel);border-top:3px solid var(--tint);border-bottom:1px solid var(--line);display:flex;flex-direction:column}
+  .ph-head{flex:1;display:flex;align-items:center;gap:4px;padding-inline:6px;min-width:0}
+  .ph-head > div{flex:1;min-width:0}
+  .ph-head b{text-align:left;display:block;font:700 16px/1.3 var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ph-head small{display:block;font-size:13px;line-height:1.35;color:#b3bac6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ph-head small .dot{display:inline-block;margin-inline-end:6px}
+  .ph-head small.off{color:var(--err)}
+  .ph-seg{position:relative;flex:none;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));margin:0 8px 6px;height:44px}
+  .ph-seg button{all:unset;box-sizing:border-box;position:relative;display:flex;align-items:center;justify-content:center;gap:5px;font-size:14px;color:#b3bac6;cursor:pointer;border-radius:10px;-webkit-tap-highlight-color:transparent}
+  .ph-seg button[aria-pressed="true"]{color:var(--ink);font-weight:700}
+  .ph-seg button span{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+  .ph-seg button span.unseen{color:var(--wait)}
+  .ph-seg .ph-ind{position:absolute;inset-block:2px;inset-inline-start:0;width:calc(100%/var(--n));border-radius:10px;background:#343e50;transform:translateX(calc(var(--at)*100%*var(--dir,1)));transition:transform .28s cubic-bezier(.22,.61,.36,1)}
+  .main-col > .term,#needs-panel > .panel,.ph-changes{position:fixed;z-index:20;inset:var(--ph-top) 0 0;height:auto;border:0;border-radius:0}
+  #needs-panel > .panel{overflow:auto;overscroll-behavior:contain;background:var(--bg)}
+  .main-col > .term .term-body{flex:1;height:auto;min-height:0}
+  .main-col > .term .term-head .hdr-btn{min-height:40px;padding-inline:12px;font-size:13px;margin-left:0}
+  .detail .catch{border:1px solid var(--line);border-radius:10px}
+  .detail .btn{min-height:44px}
+  .ph-changes{background:var(--bg)}
+  .ph-changes .dialog.changes{max-width:none;height:100%;border:0;border-radius:0;background:none}
+
+  .ph-dim{position:fixed;inset:0;z-index:42;background:#0009;display:flex;align-items:flex-end;justify-content:center}
+  .ph-sheet{width:100%;max-width:560px;max-height:min(88dvh,100%);display:flex;flex-direction:column;background:var(--panel);border-radius:20px 20px 0 0;box-shadow:0 -20px 50px #000a;outline:none}
+  .ph-sheet > header{flex:none;padding:10px 16px 6px;touch-action:none;cursor:grab}
+  .ph-sheet > header i{display:block;width:40px;height:4px;border-radius:2px;background:#4a5568;margin:0 auto 10px}
+  .ph-sheet h2{margin:0;font:700 20px/1.3 var(--f-display);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .ph-sheet h3{margin:14px 0 6px;font-size:13px;font-weight:400;color:#b3bac6}
+  .ph-sheet-body{overflow:auto;overscroll-behavior:contain;padding:0 16px calc(20px + env(safe-area-inset-bottom,0px))}
+  .ph-list{background:var(--panel-2);border-radius:12px}
+  .ph-list > *{box-sizing:border-box;width:100%;min-height:50px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px;font-size:15px;color:var(--ink)}
+  .ph-list > * + *{border-top:1px solid var(--line)}
+  .ph-list > button{all:unset;box-sizing:border-box;width:100%;min-height:50px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 14px;font-size:15px;cursor:pointer;overflow-wrap:anywhere}
+  .ph-list > button + button,.ph-list > * + button{border-top:1px solid var(--line)}
+  .ph-list > button:active{background:var(--line)}
+  .ph-list small{flex:none;font-size:13px;color:#b3bac6}
+  .ph-list [role="switch"][aria-checked="true"] small{color:var(--ok);font-weight:700}
+  .ph-list .bad{color:#ff9484}.ph-list .bad.armed{font-weight:700}
+  .ph-list form .reply-in{font-size:16px;min-height:40px}
+  .ph-list select{font:inherit;font-size:15px;min-height:40px;max-width:60%;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 8px}
+
+  .hq-card > .actions:last-child{position:sticky;bottom:-18px;margin:0 -18px -18px;padding:10px 18px 14px;background:var(--panel);border-top:1px solid var(--line)}
+  .hq-card > .actions:last-child .btn{flex:1;min-height:46px;padding-inline:8px}
+  .worlds > .ph-title + .chat-worlds{margin-top:-16px;margin-bottom:-14px}
+  /* One line a session: its name keeps the room, the rest gives way. */
+  .worlds .chips{flex-direction:column;flex-wrap:nowrap}
+  .worlds .chips > .chip{display:flex;flex-wrap:wrap;width:100%;min-height:48px;padding:8px 10px;font-size:15px;text-align:start;border-radius:8px;overflow-wrap:anywhere}
+  .worlds .chips .chip .k,.worlds .chips .chip :is(.chip-task,.chip-branch,.chip-step){display:none}
+  .worlds .chips .chip .st{font-size:13px}
+  .room-btn{min-height:44px;padding-inline:14px;font-size:14px;border-radius:8px}
+}
+@media (max-width:374px){.chat-wname ~ .tag{display:none}}
+/* On its side a phone is short: the session's name and its views share one row. */
+@media (max-height:480px) and (pointer:coarse) and (min-width:560px){
+  :root{--ph-top:56px}
+  .ph-session{flex-direction:row;align-items:center}
+  .ph-seg{flex:0 0 min(56%,460px);margin:0 8px}
+}
+@media (prefers-reduced-motion:reduce){.ph-bar .ph-ind,.ph-seg .ph-ind,.ph-bar button :is(svg,span){transition:none}}

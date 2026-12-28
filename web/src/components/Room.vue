@@ -5,7 +5,7 @@ import { drawRoom, hitTest, W, type Hit } from '../canvas'
 import { illustrationReady, officePage, OFFICE_PAGE_SIZE } from '../illustratedRoom'
 import { roomHeight, type Walker } from '../zones'
 import { agentLabel, nameOf, dropTarget, stateLabel, NEEDS_YOU, roomConflicts, UNSORTED, splitGhosts, drawnSessions, ghostChipText, isTouch, isLead, queue, seatOrder, teamRows, workerName } from '../logic'
-import { state, select, openSession, ui, moveSession, showToast, steps, teamRoles, openTeams } from '../store'
+import { state, select, openSession, openChat, phone, ui, moveSession, showToast, steps, teamRoles, openTeams } from '../store'
 import { usageText } from '../hq'
 import AgentCard from './AgentCard.vue'
 import LeadMark from './LeadMark.vue'
@@ -163,7 +163,7 @@ function showCard(id: string) {
   cardId.value = id
 }
 function closeCard() { if (cardId.value) cardId.value = null }
-function open(id: string) { if (isTouch()) select(id); else openSession(id) }
+function open(id: string) { if (phone.value) openChat(id); else if (isTouch()) select(id); else openSession(id) }
 const onClick = (e: MouseEvent) => {
   if (dropped) { dropped = false; return }
   const h = at(e)
@@ -216,7 +216,7 @@ function onContext(e: MouseEvent) {
         <span class="dot ghost" />{{ ghostChipText(split.ghosts.length) }} <span class="st">{{ ghostsOpen ? 'Hide' : 'Show' }}</span>
       </button>
       <template v-if="ghostsOpen">
-        <button v-for="s in split.ghosts" :key="s.id" class="chip" :aria-pressed="state.selectedId === s.id" @click="select(s.id)">
+        <button v-for="s in split.ghosts" :key="s.id" class="chip" :aria-pressed="state.selectedId === s.id" @click="phone ? openChat(s.id) : select(s.id)">
           <span class="dot ghost" />{{ s.repoName }} <span class="st chip-task" :title="s.task ?? undefined">{{ s.task ?? 'plain terminal' }}</span>
         </button>
       </template>

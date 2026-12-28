@@ -66,3 +66,11 @@ export function pop(el: Element | null | undefined, from = 0.7) {
   if (!el || reduced()) return
   gsap.fromTo(el, { scale: from }, { scale: 1, duration: DUR.pop, ease: 'back.out(2.2)', overwrite: 'auto', clearProps: 'transform' })
 }
+
+/** A phone view arriving from one side (`dir` > 0: the end side), short enough for something tapped all day. */
+export function slideIn(els: ArrayLike<Element>, dir: number) {
+  if (!els.length || !dir || reduced()) return
+  const x = 28 * Math.sign(dir) * (getComputedStyle(els[0]).direction === 'rtl' ? -1 : 1)
+  // Not gsap: finishing its tween on these fixed panels put the conversation back to its top.
+  for (const el of Array.from(els)) el.animate([{ transform: `translateX(${x}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.22,.61,.36,1)' })
+}
