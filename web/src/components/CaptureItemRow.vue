@@ -7,7 +7,7 @@ import { todoSession } from '../updates'
 import { pop } from '../motion'
 
 const props = defineProps<{ captureId: string; item: CaptureItem; repos: RepoOption[]; open?: boolean }>()
-defineEmits<{ start: [todo: Todo]; session: [s: Session] }>()
+const emit = defineEmits<{ start: [todo: Todo]; session: [s: Session] }>()
 /** Once on the to-do list, that one is the text: what is typed here is saved there. */
 const listed = computed(() => props.item.status === 'listed')
 const todo = computed(() => (listed.value && props.item.todoId ? state.todos[props.item.todoId] : undefined))
@@ -44,15 +44,24 @@ function saveTitle() {
   if (t !== now.value.title) void save({ title: t })
 }
 function saveBody() { if (body.value !== now.value.body) void save({ body: body.value }) }
+const saveText = async (): Promise<boolean> => (!title.value.trim() || title.value.trim() === now.value.title || await save({ title: title.value.trim() }))
+  && (body.value === now.value.body || await save({ body: body.value }))
+/** With the text on screen: an edit just typed may not be back from the server yet. */
+async function start() {
+  if (busy.value) return
+  busy.value = true
+  const t = todo.value && { ...todo.value, title: title.value.trim() || todo.value.title, note: body.value }
+  const ok = await saveText()
+  busy.value = false
+  if (ok && t) emit('start', t)
+}
 async function file() {
   if (busy.value) return
   if (!fileable.value) { error.value = 'Pick a project first, then create the issue.'; return }
   busy.value = true; error.value = ''
   // A title still being typed is saved first, so the issue gets what is on screen.
   // If saving fails, nothing is filed: the issue would carry the old text, and a filed issue can't be taken back.
-  const saved = (!title.value.trim() || title.value.trim() === now.value.title || await save({ title: title.value.trim() }))
-    && (body.value === now.value.body || await save({ body: body.value }))
-  if (!saved) { busy.value = false; return }
+  if (!await saveText()) { busy.value = false; return }
   const r = await fileCaptureItem(props.captureId, props.item.id)
   busy.value = false
   if (!r.ok) error.value = r.error
@@ -104,7 +113,7 @@ watch(() => props.item.status, (s, was) => { if ((s === 'filed' || s === 'listed
       </select>
       <template v-if="todo">
         <button v-if="session" class="btn" @click="$emit('session', session)"><span :class="['dot', session.state]" />Open session</button>
-        <button v-else :class="['btn', { primary: item.action === 'start' }]" @click="$emit('start', todo)">{{ todo.start ? 'Start again' : 'Start session' }}</button>
+        <button v-else :class="['btn', { primary: item.action === 'start' }]" :disabled="busy" @click="start">{{ todo.start ? 'Start again' : 'Start session' }}</button>
         <template v-if="!todo.start">
           <button class="btn" :disabled="busy" title="Moves it from your list to the project's issues" @click="file">{{ busy ? 'Creating…' : 'Create issue' }}</button>
           <button class="btn" @click="save({ status: 'dropped' })">Remove</button>

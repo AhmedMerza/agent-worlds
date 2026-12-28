@@ -49,7 +49,8 @@ def run(audio, device, hints):
         model = WhisperModel(MODEL, device="cuda", compute_type="int8_float16")
     else:
         model = WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=CPU_THREADS)
-    segments, info = model.transcribe(audio, vad_filter=True, beam_size=5, hotwords=hints)
+    # Hints and previous text share one small budget with the output: with both, a long recording loses most of its words.
+    segments, info = model.transcribe(audio, vad_filter=True, beam_size=5, hotwords=hints, condition_on_previous_text=not hints)
     text = " ".join(s.text.strip() for s in segments)  # segments is lazy: the work happens here
     return {"text": text, "language": info.language, "duration": info.duration, "device": device}
 

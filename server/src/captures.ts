@@ -103,6 +103,9 @@ type Deps = {
   now?: () => number;
 };
 
+/** The item's details as a to-do holds them. */
+const noteOf = (i: Item) => i.body.slice(0, TODO_NOTE).trim();
+
 export class Captures {
   all = new Map<string, Capture>();
   /** One job at a time: transcription takes the whole GPU (or 16 cores). */
@@ -161,14 +164,14 @@ export class Captures {
 
   /** Put an item on the to-do list. A list that refuses it (full) leaves it waiting here with the reason. */
   private toList(i: Item) {
-    const r = this.d.todos.add({ title: i.title, note: i.body.slice(0, TODO_NOTE), repo: i.repo });
+    const r = this.d.todos.add({ title: i.title, note: noteOf(i), repo: i.repo });
     if (typeof r === 'string') { i.status = 'pending'; i.error = r; delete i.todoId; } else { i.status = 'listed'; i.todoId = r.id; delete i.error; }
   }
 
   /** The to-do's text may have been changed on the list: take it over before the item leaves the list. */
   private fromList(i: Item) {
     const t = i.todoId ? this.d.todos.get(i.todoId) : undefined;
-    if (t) { i.title = t.title; i.body = t.note; i.repo = t.repo; }
+    if (t) { i.title = t.title; i.repo = t.repo; if (t.note !== noteOf(i)) i.body = t.note; } // an unchanged note may be the cut one
     return t;
   }
 
@@ -187,7 +190,7 @@ export class Captures {
     if (title !== undefined) i.title = (title as string).trim();
     if (body !== undefined) i.body = body as string;
     if (repo !== undefined) i.repo = repo as string | null;
-    if (status === 'dropped' && i.todoId) { this.d.todos.remove(i.todoId); delete i.todoId; }
+    if (status === 'dropped' && i.todoId) { if (!this.d.todos.get(i.todoId)?.start) this.d.todos.remove(i.todoId); delete i.todoId; }
     // Not filed after all: one that is still on the list is simply there.
     if (status === 'listed' || (status === 'pending' && i.todoId)) { if (!i.todoId || !this.d.todos.get(i.todoId)) this.toList(i); else { i.status = 'listed'; delete i.error; } }
     else if (status !== undefined) { i.status = status as ItemStatus; delete i.error; }
@@ -209,7 +212,12 @@ export class Captures {
     try {
       i.issueUrl = await this.d.fileIssue(i.repo, i.title, i.body);
       i.status = 'filed';
-      if (i.todoId) { this.d.todos.remove(i.todoId); delete i.todoId; } // the issue has it now
+      if (i.todoId) {
+        // The issue has it now, unless you started on it or changed it while it was being filed: then it stays on the list.
+        const t = this.d.todos.get(i.todoId);
+        if (t && !t.start && t.title === i.title && t.note === noteOf(i) && t.repo === i.repo) this.d.todos.remove(t.id);
+        delete i.todoId;
+      }
     } catch (e) {
       // A CLI that was killed may already have created the issue: you check, it is never filed again on its own.
       i.status = (e as { maybeFiled?: boolean }).maybeFiled ? 'check' : i.todoId ? 'listed' : 'pending';

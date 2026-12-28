@@ -341,3 +341,32 @@ test('hints: each project name once, the command words always, and never too lon
   const many = hintsFor(Array.from({ length: 200 }, (_, i) => `/r/some-project-${i}`));
   assert.ok(many.length < 500 && many.endsWith('session'));
 });
+
+test('a to-do you started on or changed while its issue is being filed stays on the list', async () => {
+  let go!: () => void;
+  const gate = new Promise<void>((r) => { go = r; });
+  const { caps, id, todos, items } = await heard(['list', 'list', 'list'], { fileIssue: async () => { await gate; return 'https://g/p/-/issues/1'; } });
+  const [a, b, c] = items(), ids = [a, b, c].map((i) => i.todoId!);
+  const all = [a, b, c].map((i) => caps.fileItem(id, i.id));
+  todos.begin(ids[0], 'aw-1', '/r');
+  todos.edit(ids[1], { title: 'changed meanwhile' });
+  go(); await Promise.all(all);
+  assert.deepEqual(todos.list().map((t) => t.id), [ids[0], ids[1]]);
+  assert.deepEqual([a.status, b.status, c.status], ['filed', 'filed', 'filed']);
+});
+
+test('"It was filed" keeps a to-do whose session was started', async () => {
+  const { caps, id, todos, items } = await heard(['list'], { fileIssue: async () => { throw Object.assign(new Error('stopped'), { maybeFiled: true }); } });
+  const [i] = items();
+  await caps.fileItem(id, i.id);
+  todos.begin(i.todoId!, 'aw-1', '/r');
+  caps.edit(id, i.id, { status: 'dropped' });
+  assert.deepEqual([i.status, i.todoId, todos.list().length], ['dropped', undefined, 1]);
+});
+
+test('details too long for a to-do are filed in full', async () => {
+  const long = 'x'.repeat(15_000), filed: number[] = [];
+  const { caps, id, items } = await heard(['list'], { extract: async () => [{ title: 't', body: long, repo: '/r', action: 'list' }], fileIssue: async (_r, _t, b) => { filed.push(b.length); return ''; } });
+  await caps.fileItem(id, items()[0].id);
+  assert.deepEqual(filed, [15_000]);
+});
