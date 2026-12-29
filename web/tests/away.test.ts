@@ -52,12 +52,13 @@ describe('awayRows', () => {
   it('lists a session that asks in its terminal only', () => {
     expect(rows([s('t', { state: 'waiting', waitingSince: FROM + HOUR })]).rows[0]).toMatchObject({ group: 'ask', text: 'Asks you something in its terminal' })
   })
-  it('keeps a worker you answered', () => {
+  it('keeps what was listed: a worker you answered, a session that asks or stops after you are back', () => {
     const list = [s('w', { parent: 'lead', state: 'working', now: 'Going on', stateAt: TO + 1 })], away = { from: FROM, to: TO, seen: false, work: [] }
     expect(awayRows(list, away).rows).toEqual([])
     expect(awayRows(list, away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'working' }])
     expect(awayRows([{ ...list[0], state: 'done', card: done('x') } as Session], away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'done' }])
     expect(awayRows([{ ...list[0], state: 'waiting', waitingSince: TO + 2 } as Session], away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'ask' }])
+    expect(awayRows([s('m', { state: 'error', card: { kind: 'error', summary: 'x' }, stateAt: TO + 2 }), s('i', { stateAt: TO + 2 })], away, new Set(['m', 'i'])).rows).toMatchObject([{ key: 'm', group: 'failed' }, { key: 'i', group: 'other' }])
   })
   it('tells only runs held since you left; older ones are no news', () => {
     const run = (id: string, o: Partial<Run>) => ({ id, status: 'waiting', startedAt: 0, ...o } as Run)

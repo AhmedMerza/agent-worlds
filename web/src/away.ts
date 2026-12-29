@@ -14,15 +14,15 @@ const HOUR = 3600_000
 /**
  * What each session did while you were away, what went wrong and what needs your answer first. Only from what is already known:
  * its catch-up when one was written since, else its request or last message.
- * A worker is its lead's work, unless it asks you something itself. asked: did so, and stays listed after your answer.
+ * A worker is its lead's work, unless it asks you something itself. kept: were listed before, and stay whatever they do next.
  */
-export function awayRows(sessions: Session[], away: Away, asked: ReadonlySet<string> = new Set()): AwayList {
+export function awayRows(sessions: Session[], away: Away, kept: ReadonlySet<string> = new Set()): AwayList {
   /** updatedAt moves for other reasons too, so it only stands in on an older server. */
   const at = (s: Session) => s.waitingSince ?? s.stateAt ?? s.updatedAt
   const then = (t: number) => t >= away.from && t < away.to
   // Some agents ask in their terminal only, without a card.
   const waiting = [...queue(sessions), ...sessions.filter((s) => s.state === 'waiting' && !s.card)]
-  const before = waiting.filter((s) => at(s) < away.from), asks = waiting.filter((s) => then(at(s)) || (asked.has(s.id) && at(s) >= away.to)), listed = new Set(waiting)
+  const before = waiting.filter((s) => at(s) < away.from), asks = waiting.filter((s) => then(at(s)) || (kept.has(s.id) && at(s) >= away.to)), listed = new Set(waiting)
   const worked = new Map(away.work.map((w) => [w.id, w])), open = new Set(sessions.map((s) => s.id))
   /** Not the hour you left in: that may have been before you left. */
   const after = (w: Work | undefined) => !!w?.hours.some((h) => h * HOUR >= away.from && h * HOUR < away.to)
@@ -35,10 +35,10 @@ export function awayRows(sessions: Session[], away: Away, asked: ReadonlySet<str
       files: files.length + (s.changes?.more ?? 0), added: files.reduce((n, f) => n + (f.added ?? 0), 0), deleted: files.reduce((n, f) => n + (f.deleted ?? 0), 0),
     }
   }
-  const rest = sessions.filter((s) => (!s.parent || asked.has(s.id)) && !listed.has(s)).flatMap((s): AwayRow[] => {
+  const rest = sessions.filter((s) => (!s.parent || kept.has(s.id)) && !listed.has(s)).flatMap((s): AwayRow[] => {
     if ((s.state === 'working' || s.state === 'starting') && s.startedAt < away.to) return [line(s, 'working')]
-    if (s.state === 'done' && (then(at(s)) || (at(s) >= away.to && worked.has(s.id)) || asked.has(s.id))) return [line(s, 'done')]
-    return after(worked.get(s.id)) || asked.has(s.id) ? [line(s, 'other')] : []
+    if (s.state === 'done' && (then(at(s)) || (at(s) >= away.to && worked.has(s.id)) || kept.has(s.id))) return [line(s, 'done')]
+    return after(worked.get(s.id)) || kept.has(s.id) ? [line(s, 'other')] : []
   })
   const ended = away.work.filter((w) => !open.has(w.id) && after(w)).map((w): AwayRow => ({ key: w.id, id: null, group: 'other', state: 'idle', title: w.title, text: '', repo: baseName(w.repo), at: null, files: 0, added: 0, deleted: 0 }))
   const rows = [...asks.map((s) => line(s, s.state === 'error' ? 'failed' : 'ask')), ...rest.sort((a, b) => b.at! - a.at!), ...ended]

@@ -253,8 +253,8 @@ let visited = 0, visits = 0, missed = false
 let owed: number | undefined
 /** The same for the one whose page was open. */
 let shown: number | undefined
-/** What asked you something in that time: still listed after your answer, also a worker. */
-export const awayAsked = reactive(new Set<string>())
+/** What was listed for that time: it stays, whatever it does next. */
+export const awayListed = reactive(new Set<string>())
 /** Says you are here, at most once in `every` ms. The server puts all your devices together. */
 export async function visit(every = 0): Promise<void> {
   if (Date.now() - visited < every) return

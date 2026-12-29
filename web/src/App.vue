@@ -28,7 +28,7 @@ import { awayRows, awayRuns, awayText } from './away'
 import type { Todo } from './types'
 import { leaveOverlay, pop, reduced, slideIn } from './motion'
 import { prefs, toggleMute, toggleNotifications, notifySupported } from './notify'
-import { away, awayAsked, awayNew, awaySeen, freshSessions, runsNeedingYou, visit, openChat, openSession, state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
+import { away, awayListed, awayNew, awaySeen, freshSessions, runsNeedingYou, visit, openChat, openSession, state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
 import { routeKey, isTypingTarget, isControlTarget, defaultWorld, nameOf, needSplit } from './logic'
 
 const help = ref(false)
@@ -209,12 +209,14 @@ const awayReady = ref(0)
 const awayList = computed(() => (awayNew.value && awayNew.value.to === awayReady.value ? awayRows(sessionList.value, awayNew.value) : null))
 const awayHeld = computed(() => (awayNew.value ? awayRuns(runsNeedingYou.value, awayNew.value).rows.length : 0))
 const awayNews = computed(() => !!awayList.value && awayList.value.rows.length + awayHeld.value > 0)
-watch(awayList, (l) => l?.rows.forEach((r) => { if (r.id && (r.group === 'ask' || r.group === 'failed')) awayAsked.add(r.id) }))
+watch(awayList, (l) => l?.rows.forEach((r) => { if (r.id) awayListed.add(r.id) }))
+/** The line says the same as the page. */
+const awayLine = computed(() => (awayNew.value ? awayText(awayRows(sessionList.value, awayNew.value, awayListed).rows, awayHeld.value) : ''))
 /** The click that brings you back is not yet use; a key is, as it goes on into what you type. */
 let used = 0, lastInput = Date.now(), here = Date.now()
 watch(() => awayNew.value?.to, async (to) => {
   if (!to) return
-  awayAsked.clear()
+  awayListed.clear()
   await freshSessions()
   if (awayNew.value?.to !== to) return
   awayReady.value = to
@@ -352,7 +354,7 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHere)
       <p v-if="recoverReasons.length" class="err">Could not resume: {{ recoverReasons.join('; ') }}. <b>Dismiss reminder</b> keeps the conversation in Recent sessions.</p>
     </div>
     <div v-if="awayList && awayNews && !ui.awayOpen" class="banner away" role="status">
-      <span><b>While you were away:</b> {{ awayText(awayList.rows, awayHeld) }}.</span>
+      <span><b>While you were away:</b> {{ awayLine }}.</span>
       <button class="btn" @click="ui.awayOpen = true">Show</button>
       <button class="btn" @click="closeAway">Dismiss</button>
     </div>

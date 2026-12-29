@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { Away, Updates } from '../types'
-import { awayAsked, awayShown, fetchUpdates, openChat, runsNeedingYou, sessionList, state } from '../store'
+import { awayListed, awayShown, fetchUpdates, openChat, runsNeedingYou, sessionList, state } from '../store'
 import { ageText, durationText } from '../logic'
 import { AWAY_HEADS, awayParts, awayRows, awayRuns, leftText, type AwayGroup, type AwayRow } from '../away'
 import { doneTodos } from '../updates'
@@ -12,7 +12,7 @@ import RunCard from './RunCard.vue'
 /** What each session did while nobody was here, what needs your answer first. It opens by itself when you come back. */
 const props = defineProps<{ away: Away }>()
 const emit = defineEmits<{ close: []; leave: []; chats: []; updates: [] }>()
-const list = computed(() => awayRows(sessionList.value, props.away, awayAsked))
+const list = computed(() => awayRows(sessionList.value, props.away, awayListed))
 /** What needs you, and what is only good to know. */
 const parts = computed(() => [groups.value.filter((g) => g.id === 'ask' || g.id === 'failed'), groups.value.filter((g) => g.id !== 'ask' && g.id !== 'failed')])
 const groups = computed(() => (Object.keys(AWAY_HEADS) as AwayGroup[]).map((id) => ({ id, name: AWAY_HEADS[id], rows: list.value.rows.filter((r) => r.group === id) })).filter((g) => g.rows.length))
