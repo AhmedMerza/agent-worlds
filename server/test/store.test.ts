@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { Store, riskOf, oneLine, nextWake } from '../src/store.ts';
 import { parseConfig } from '../src/config.ts';
 import { ev, QUESTION, tmp } from './fixtures.ts';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -137,6 +139,42 @@ test("a helper's request is not held with no page open: its prompt shows only on
   assert.equal(await store.handle({ ...ev.permBash, agent_id: 'helper-1' }, null, undefined, null, 'claude', true), '{}');
   assert.ok(Date.now() - t0 < 150, 'answered at once');
   assert.equal(view().card.live, false);
+});
+
+test("a helper's request is not held with a page open either; without a prompt of its own it is", async () => {
+  const a = setup({ clients: true, holdMs: 200 });
+  const reply = a.store.handle({ ...ev.permBash, agent_id: 'helper-1' }, null, undefined, null, 'claude', true);
+  await tick();
+  assert.equal(a.view().card.live, false);
+  assert.equal(await reply, '{}');
+  const b = setup({ clients: true });
+  const held = b.store.handle({ ...ev.permBash, agent_id: 'helper-1' }, null); // claude -p
+  await tick();
+  assert.equal(b.view().card.live, true);
+  b.store.decide('sess-1', { requestId: b.view().card.requestId, decision: 'allow' });
+  await held;
+});
+
+test('refused in the terminal with a typed reason: the card goes, and a late Always allow saves nothing', async () => {
+  const { store, view, cfg } = setup();
+  cfg.claudeProjectsDir = tmp('awproj-');
+  const log = join(cfg.claudeProjectsDir, 's.jsonl');
+  const line = (type: string, block: object) => JSON.stringify({ type, message: { content: [block] } }) + '\n';
+  // An earlier call's result, and this call without one yet
+  writeFileSync(log, line('user', { type: 'tool_result', tool_use_id: 'toolu_0' }) + line('assistant', { type: 'tool_use', id: 'toolu_1' }));
+  const at = { transcript_path: log };
+  await store.handle({ ...ev.preBash, ...at }, null);
+  const held = store.handle({ ...ev.permBash, ...at }, null, undefined, null, 'claude', true);
+  await tick();
+  const { requestId } = view().card;
+  await store.checkAnswered();
+  assert.equal(view().card.live, true, 'still open while its call has no result');
+  appendFileSync(log, line('user', { type: 'tool_result', tool_use_id: 'toolu_1', is_error: true }));
+  await store.checkAnswered();
+  assert.equal(await held, '{}');
+  assert.equal(view().card, null);
+  assert.equal(view().state, 'working');
+  assert.equal(store.decide('sess-1', { requestId, decision: 'allow', scope: 'repo' })?.[0], 409);
 });
 
 test('hold timeout answers "{}" and leaves a terminal-only card', async () => {

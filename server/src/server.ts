@@ -1504,6 +1504,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const id = decodeURIComponent(m[1]);
       const body = await readBody(req);
       if (m[2] === 'permission' || m[2] === 'answer') {
+        await store.checkAnswered(id);
         const err = m[2] === 'permission' ? store.decide(id, body) : store.answer(id, body);
         return err ? send(res, err[0], { error: err[1] }) : send(res, 200, { ok: true });
       }
@@ -2155,7 +2156,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       todoTimer = setInterval(() => { void tickTodos().catch(() => {}); }, 5 * 60_000);
       todoTimer.unref();
       sweeper.unref();
-      interrupts = setInterval(() => { void refreshSetups(); void store.checkInterrupts(); void store.checkCodexPrompts(sys.capturePane); store.checkBusy(); void deliverMail(); }, 2_000);
+      interrupts = setInterval(() => { void refreshSetups(); void store.checkInterrupts(); void store.checkAnswered(); void store.checkCodexPrompts(sys.capturePane); store.checkBusy(); void deliverMail(); }, 2_000);
       interrupts.unref();
       const rescan = () => scan().catch((e) => console.error('[agent-worlds] process scan failed', e));
       firstScan = rescan().finally(() => { firstScan = null; });
