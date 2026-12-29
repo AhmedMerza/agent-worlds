@@ -109,6 +109,16 @@ test('hook: PermissionRequest with no GUI connected answers {} at once', async (
   await hook(ev.postBash);
 });
 
+test('hook: a request whose own prompt is on screen is held with no page open, and answered from here', async () => {
+  const held = fetch(`${base}/api/hook`, { method: 'POST', headers: { ...H, 'x-aw-pane': '%7', 'x-aw-prompt': '1' }, body: JSON.stringify({ ...ev.permBash, prompt_id: 'own-prompt' }) }); // a repeat of the last test's body would get its reply
+  let card: any;
+  for (let i = 0; i < 50 && !card; i++) { await new Promise((r) => setTimeout(r, 20)); card = (await state()).sessions[0].card; }
+  assert.equal(card.live, true);
+  assert.equal((await post('/api/sessions/sess-1/permission', { requestId: card.requestId, decision: 'allow' })).status, 200);
+  assert.equal(JSON.parse(await (await held).text()).hookSpecificOutput.decision.behavior, 'allow');
+  await hook(ev.postBash);
+});
+
 test('ws: session views are batched, the newest wins, and a removal is never followed by an older view', async () => {
   const ws = await openWs('/ws');
   await new Promise((r) => setTimeout(r, 50));

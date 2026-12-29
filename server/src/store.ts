@@ -516,8 +516,8 @@ export class Store {
     s.waitingSince = null;
   }
 
-  /** Handle one hook event. Resolves to the body aw-hook prints ('' = print nothing). */
-  async handle(p: Record<string, unknown>, pane: string | null, signal?: AbortSignal, direct: string | null = null, agent: AgentId = 'claude'): Promise<string> {
+  /** Handle one hook event. Resolves to the body aw-hook prints ('' = print nothing). `prompts`: its CLI shows its main agent's prompts while they are held. */
+  async handle(p: Record<string, unknown>, pane: string | null, signal?: AbortSignal, direct: string | null = null, agent: AgentId = 'claude', prompts = false): Promise<string> {
     const id = p.session_id;
     const ev = p.hook_event_name;
     if (typeof id !== 'string' || !id || typeof ev !== 'string') throw new Error('session_id and hook_event_name are required');
@@ -651,7 +651,9 @@ export class Store {
           seenCount: this.deps.stats.get(s.repo, ruleText(rule)),
           createdAt: this.now(),
           // A held CLI has no prompt of its own to fall back on (gemini.ts, agy.ts): its requests wait for a page to open.
-          live: AGENTS[s.agent].decides && (this.deps.clientsConnected() || AGENTS[s.agent].holds), resolve: null, timer: null,
+          // So does one whose own prompt is on screen meanwhile: a phone that was asleep when it asked can still answer it.
+          // Not a helper's (`actor`): Claude draws that prompt only once the hook returns, so holding it would leave the terminal silent.
+          live: AGENTS[s.agent].decides && (prompts && !actor || this.deps.clientsConnected() || AGENTS[s.agent].holds), resolve: null, timer: null,
         };
         // Codex has no stable request id: show its newest native prompt without discarding an
         // older request that may still be waiting concurrently.

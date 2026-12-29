@@ -830,7 +830,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       let reply = recent.get(key)?.reply;
       if (!reply) {
         if (agent === 'agy') agyCount(body); // once per event, not again for a repeat of it
-        reply = store.handle(body, typeof pane === 'string' && sys.PANE_RE.test(pane) ? pane : null, ac.signal, typeof pty === 'string' && direct.has(pty) ? pty : null, isAgent(agent) ? agent : 'claude');
+        reply = store.handle(body, typeof pane === 'string' && sys.PANE_RE.test(pane) ? pane : null, ac.signal, typeof pty === 'string' && direct.has(pty) ? pty : null, isAgent(agent) ? agent : 'claude', req.headers['x-aw-prompt'] === '1');
         const entry = { at: 0, reply };
         recent.set(key, entry);
         reply.finally(() => { entry.at = Date.now(); }).catch(() => {});

@@ -703,7 +703,7 @@ server.on('upgrade', (req, socket) => {
     let m
     try { m = JSON.parse(text) } catch { return }
     if (m.t !== 'in') return
-    for (const ch of String(m.d)) {
+    for (const ch of String(m.d).replace(/\x1b([[O][A-Z])?/g, '')) { // arrows and Esc: this stand-in has no menus
       if (ch === '\r') {
         const line = buf; buf = ''
         const question = s?.card?.kind === 'question' && s.card.live === false ? s.card.questions[0] : null
