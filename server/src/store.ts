@@ -8,6 +8,7 @@ import { TEST_RE, testLine } from './review.ts';
 import { riskOf, ruleFor, ruleText, addAllowRule, whyNotEverywhere, WRITE_TOOLS, type Rule } from './rules.ts';
 import { computeConflicts, type Conflict } from './conflicts.ts';
 import { readTail, type Entry } from './transcript.ts';
+import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { AGENTS, type AgentId } from './agents.ts';
 
@@ -51,6 +52,10 @@ type Pending = {
   tool: string;
   input: Record<string, unknown>;
   key: string;
+  /** The call it asks about, when its PreToolUse was seen (Claude's main agent). */
+  toolUseId: string | null;
+  /** How long the transcript was when it asked: its answer comes after. */
+  logSize: number;
   rule: Rule;
   risky: string | null;
   seenCount: number;
@@ -128,8 +133,10 @@ export type Session = {
   ask: { at: number; told: boolean; yours: boolean } | null;
   /** Since your last prompt Claude started background work (a background helper or command, a monitor) that can bring it back. */
   launched: boolean;
+  /** Claude's main-agent calls begun this turn, input key -> id: a PermissionRequest names no id. */
+  uses: Map<string, string>;
 };
-const INTERNAL = ['ask', 'resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
+const INTERNAL = ['uses', 'ask', 'resting', 'pending', 'top', 'reviewTop', 'workDir', 'baseSha', 'taskSure', 'catchupSig', 'branchAt', 'branchTimer', 'model', 'transcriptPath', 'logPath', 'tests', 'testing', 'hookAt', 'promptAt', 'busyEnd', 'launched'] as const;
 
 export type Deps = {
   repoInfo: (cwd: string) => Promise<RepoInfo>;
@@ -233,6 +240,8 @@ function questionsOf(input: Record<string, unknown>): Question[] {
     options: (Array.isArray(q?.options) ? q.options : []).map((o: Record<string, unknown>) => ({ label: String(o?.label ?? ''), description: String(o?.description ?? '') })),
   }));
 }
+
+const sizeOf = (path: string | null): number => { try { return path ? statSync(path).size : 0; } catch { return 0; } };
 
 const inputKey = (tool: string, input: Record<string, unknown>) =>
   tool + '\0' + JSON.stringify(tool === 'AskUserQuestion' ? input.questions : input);
@@ -463,7 +472,7 @@ export class Store {
       log: [], helpers: [], card: null, busy: null, busyEnd: null, ask: null, resting: null, catchup: null, catchupAt: null, catchupRunning: false, catchupStale: false, context: null, usage: null, conflicts: [],
       changes: null, viewed: prior && prior.cwd === cwd ? prior.viewed : {},
       startedAt: t, updatedAt: t,
-      pending: [], top: info.top ?? cwd, reviewTop: null, workDir: null, baseSha: info.head ?? null, taskSure: false, catchupSig: null, branchAt: 0, branchTimer: null, model: null, transcriptPath: null, logPath: null, tests: null, testing: new Set(), launched: false, hookAt: t, promptAt: t,
+      pending: [], top: info.top ?? cwd, reviewTop: null, workDir: null, baseSha: info.head ?? null, taskSure: false, catchupSig: null, branchAt: 0, branchTimer: null, model: null, transcriptPath: null, logPath: null, tests: null, testing: new Set(), uses: new Map(), launched: false, hookAt: t, promptAt: t,
     };
     if (starting) {
       s.task = starting.task;
@@ -588,6 +597,7 @@ export class Store {
           const pending = s.pending.find((p) => !p.live && p.actor === actor && p.key === inputKey(tool, input));
           if (pending) this.settle(s, pending, null);
         }
+        if (s.agent === 'claude' && !p.agent_id && typeof p.tool_use_id === 'string') s.uses.set(inputKey(tool, input), p.tool_use_id);
         this.log(s, describe(tool, input));
         if (input.run_in_background === true || tool === 'Monitor') s.launched = true;
         if (!rest) {
@@ -610,6 +620,7 @@ export class Store {
       case 'PostToolUse':
       case 'PostToolUseFailure': {
         const key = inputKey(tool, input);
+        if (!p.agent_id) s.uses.delete(key);
         // A held call's input is the same before and after; matching its tool name alone could deny another held call of it.
         // Codex already resolved its request at PreToolUse; without request ids, PostToolUse could consume an identical concurrent prompt.
         const match = s.agent === 'codex' ? undefined
@@ -647,13 +658,13 @@ export class Store {
         const pend: Pending = {
           requestId: randomUUID(), actor, ambiguous: overlapping.length > 0,
           kind: tool === 'AskUserQuestion' ? 'question' : 'permission',
-          tool, input, key: inputKey(tool, input), rule, risky: riskOf(tool, input, s.top),
+          tool, input, key: inputKey(tool, input), toolUseId: actor ? null : s.uses.get(inputKey(tool, input)) ?? null, logSize: sizeOf(s.transcriptPath), rule, risky: riskOf(tool, input, s.top),
           seenCount: this.deps.stats.get(s.repo, ruleText(rule)),
           createdAt: this.now(),
           // A held CLI has no prompt of its own to fall back on (gemini.ts, agy.ts): its requests wait for a page to open.
           // So does one whose own prompt is on screen meanwhile: a phone that was asleep when it asked can still answer it.
-          // Not a helper's (`actor`): Claude draws that prompt only once the hook returns, so holding it would leave the terminal silent.
-          live: AGENTS[s.agent].decides && (prompts && !actor || this.deps.clientsConnected() || AGENTS[s.agent].holds), resolve: null, timer: null,
+          // Never its helper's (`actor`): Claude draws that prompt only once the hook returns, so holding it would leave the terminal silent.
+          live: AGENTS[s.agent].decides && (AGENTS[s.agent].holds || (prompts ? !actor : this.deps.clientsConnected())), resolve: null, timer: null,
         };
         // Codex has no stable request id: show its newest native prompt without discarding an
         // older request that may still be waiting concurrently.
@@ -704,6 +715,7 @@ export class Store {
       }
       case 'Stop': {
         this.settleAll(s);
+        s.uses.clear();
         s.testing.clear();
         this.refreshBranch(s);
         s.busy = null; s.busyEnd = null;
@@ -986,6 +998,28 @@ export class Store {
       if (!(Date.parse(last.timestamp) >= s.promptAt) || s.state !== 'working' || !this.sessions.has(s.id)) continue;
       this.afterPending(s, 'idle');
       s.now = 'Interrupted';
+      this.push(s);
+    }
+  }
+
+  /**
+   * Refusing in Claude's terminal with a typed reason fires no hook and leaves the held one running: only the call's
+   * result in the transcript says it was answered. Polled, and asked again before an answer from the page counts.
+   */
+  async checkAnswered(only?: string) {
+    for (const s of [...this.sessions.values()]) {
+      const asked = s.pending.filter((p) => p.toolUseId);
+      if ((only && s.id !== only) || !s.transcriptPath || !asked.length) continue;
+      // All of it since the oldest request, as one line after the result can be 100 KB. One byte more: readTail drops the first line it cuts.
+      const grown = sizeOf(s.transcriptPath) - Math.min(...asked.map((p) => p.logSize));
+      if (grown <= 0) continue;
+      const entries = await readTail(s.transcriptPath, grown + 1).catch(() => [] as Entry[]);
+      const done = new Set(entries.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []))
+        .filter((b: Entry) => b?.type === 'tool_result').map((b: Entry) => b.tool_use_id));
+      const answered = s.pending.filter((p) => p.toolUseId && done.has(p.toolUseId));
+      if (!answered.length || !this.sessions.has(s.id)) continue;
+      for (const p of answered) this.settle(s, p, '{}');
+      this.afterPending(s, this.ended(s) ?? 'working');
       this.push(s);
     }
   }

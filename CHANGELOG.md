@@ -5,7 +5,9 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-29
-- **Claude's choices can be picked on your phone, however late you open it.** A question or permission that arrived while no page was open, as when the phone was locked, could only be answered in the terminal. Its buttons now work for 59 minutes, and Claude's own prompt stays usable meanwhile. A helper agent's request that arrives with no page open is still answered in the terminal.
+- **Claude's choices can be picked on your phone, however late you open it.** A question or permission that arrived while no page was open, as when the phone was locked, could only be answered in the terminal. Its buttons now work for 59 minutes, and Claude's own prompt stays usable meanwhile.
+- **A helper agent's permission request shows in Claude's terminal at once.** While a page was open, the terminal stayed silent until you answered on the page. These requests are now answered in the terminal; the card says so and opens it.
+- **Refusing in Claude's terminal with a typed reason clears the card.** It stayed on the page, where a late tap on **Always allow** saved a rule for what you had just refused.
 - **Keys under the terminal on a touch screen:** Esc, Tab, ↑, ↓, Space and Enter, which a phone's keyboard lacks, to pick from the menus of Codex and other agents.
 
 ## 2026-12-28

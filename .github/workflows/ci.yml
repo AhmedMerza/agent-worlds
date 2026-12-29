@@ -20,6 +20,7 @@ jobs:
       - run: git config --global user.name ci && git config --global user.email ci@example.com && git config --global init.defaultBranch main
       - run: npm --prefix server ci
       - run: npm --prefix web ci # the Update now tests build the web app for real
+      - run: npm --prefix web run build # else a test that runs `start` builds it, inside its 15 s limit
       - run: npm --prefix server run typecheck
       - run: npm --prefix server test
 
