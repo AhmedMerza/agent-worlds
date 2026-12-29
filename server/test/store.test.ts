@@ -169,7 +169,7 @@ test('refused in the terminal with a typed reason: the card goes, and a late Alw
   const { requestId } = view().card;
   await store.checkAnswered();
   assert.equal(view().card.live, true, 'still open while its call has no result');
-  appendFileSync(log, line('user', { type: 'tool_result', tool_use_id: 'toolu_1', is_error: true }));
+  appendFileSync(log, line('user', { type: 'tool_result', tool_use_id: 'toolu_1', is_error: true }) + line('attachment', { text: 'x'.repeat(100_000) })); // as real ones can
   await store.checkAnswered();
   assert.equal(await held, '{}');
   assert.equal(view().card, null);

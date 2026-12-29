@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
@@ -10,6 +10,7 @@ import { ev, tmp } from './fixtures.ts';
 
 const TOKEN = 'a'.repeat(64);
 const dist = tmp('aw-dist-');
+const projects = tmp('aw-projects-');
 mkdirSync(join(dist, 'assets'));
 writeFileSync(join(dist, 'index.html'), '<h1>app</h1>');
 writeFileSync(join(dist, 'assets', 'x.js'), 'console.log(1)');
@@ -20,7 +21,7 @@ let base = '';
 let wsBase = '';
 
 before(async () => {
-  const cfg = { ...parseConfig({ extraHosts: ['localhost:5190'], worlds: [{ id: 'web', name: 'Web', repos: ['/work/repo-a'] }] }), port: 0 };
+  const cfg = { ...parseConfig({ claudeProjectsDir: projects, extraHosts: ['localhost:5190'], worlds: [{ id: 'web', name: 'Web', repos: ['/work/repo-a'] }] }), port: 0 };
   app = startServer(cfg, TOKEN, {
     holdMs: 5000,
     webDist: dist,
@@ -117,6 +118,18 @@ test('hook: a request whose own prompt is on screen is held with no page open, a
   assert.equal((await post('/api/sessions/sess-1/permission', { requestId: card.requestId, decision: 'allow' })).status, 200);
   assert.equal(JSON.parse(await (await held).text()).hookSpecificOutput.decision.behavior, 'allow');
   await hook(ev.postBash);
+});
+
+test('a tap right after the request was refused in the terminal does not count', async () => {
+  const transcript_path = join(projects, 's.jsonl');
+  writeFileSync(transcript_path, '{}\n');
+  await hook({ ...ev.preBash, transcript_path, tool_use_id: 'toolu_late' });
+  const held = fetch(`${base}/api/hook`, { method: 'POST', headers: { ...H, 'x-aw-pane': '%7', 'x-aw-prompt': '1' }, body: JSON.stringify({ ...ev.permBash, transcript_path, prompt_id: 'late-tap' }) });
+  let card: any;
+  for (let i = 0; i < 50 && !card; i++) { await new Promise((r) => setTimeout(r, 20)); card = (await state()).sessions[0].card; }
+  appendFileSync(transcript_path, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_late', is_error: true }] } }) + '\n');
+  assert.equal((await post('/api/sessions/sess-1/permission', { requestId: card.requestId, decision: 'allow' })).status, 409);
+  assert.equal(await (await held).text(), '{}');
 });
 
 test('ws: session views are batched, the newest wins, and a removal is never followed by an older view', async () => {
