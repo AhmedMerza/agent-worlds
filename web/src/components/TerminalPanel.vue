@@ -66,6 +66,13 @@ async function sendFiles(files: File[]) {
 }
 /** Claude's full-screen view jumps to the latest output on Ctrl+End; phones and Mac keyboards have no such key. */
 function jumpToLatest() { if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ t: 'in', d: '\x1b[1;5F' })) }
+/** The keys an agent's own menus need and a phone's keyboard lacks: the only way to answer the ones no card here can. */
+const KEYS: [label: string, name: string, seq: string][] = [['Esc', 'Escape', '\x1b'], ['Tab', 'Tab', '\t'], ['↑', 'Up', '\x1b[A'], ['↓', 'Down', '\x1b[B'], ['Space', 'Space', ' '], ['Enter', 'Enter', '\r']]
+function press(seq: string) {
+  // A program that asked for "application" arrows reads the other form.
+  const d = term?.modes.applicationCursorKeysMode ? seq.replace('\x1b[', '\x1bO') : seq
+  if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ t: 'in', d }))
+}
 let pointerHeld = false
 const onPointer = (e: PointerEvent) => { pointerHeld = e.type === 'pointerdown' }
 const { restartArmed, restart, endArmed, end, endLabel, renaming, renameIn, startRename, saveRename } = useSessionActions(s)
@@ -221,8 +228,12 @@ watch(termFocusTick, async () => {
     </div>
     <div v-if="termQuestion && hasTmux && !historyOpen" class="term-q">
       <QuestionOptions :card="termQuestion" show-question />
-      <p class="why">{{ termQuestion.questions.every(q => q.options.length) ? 'Type the number in the terminal below.' : 'Answer in the terminal below.' }}</p>
+      <p class="why">{{ termQuestion.questions.every(q => q.options.length) ? touch ? 'Pick it in the terminal with the keys under it.' : 'Type the number in the terminal below.' : 'Answer in the terminal below.' }}</p>
     </div>
     <div v-show="hasTmux && !historyOpen" ref="host" class="term-body" />
+    <!-- Pressing one keeps the focus where it is, so the phone's keyboard neither opens nor closes. -->
+    <div v-if="touch && hasTmux && !historyOpen" class="term-keys" role="group" aria-label="Terminal keys" @mousedown.prevent>
+      <button v-for="[label, name, seq] in KEYS" :key="name" :aria-label="name" :disabled="link !== 'live'" @click="press(seq)">{{ label }}</button>
+    </div>
   </section>
 </template>

@@ -52,7 +52,7 @@ test('aw-hook: posts payload with token + pane and prints the reply', async (t) 
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      seen.push({ url: req.url, token: req.headers['x-aw-token'], pane: req.headers['x-aw-pane'], agent: req.headers['x-aw-agent'], event: req.headers['x-aw-event'], dir: req.headers['x-aw-dir'], evil: req.headers['x-evil'], body });
+      seen.push({ url: req.url, token: req.headers['x-aw-token'], pane: req.headers['x-aw-pane'], agent: req.headers['x-aw-agent'], event: req.headers['x-aw-event'], dir: req.headers['x-aw-dir'], prompt: req.headers['x-aw-prompt'], evil: req.headers['x-evil'], body });
       if (body.includes('PermissionRequest')) { res.writeHead(200); res.end('{"hookSpecificOutput":{}}'); }
       else { res.writeHead(204); res.end(); }
     });
@@ -65,7 +65,7 @@ test('aw-hook: posts payload with token + pane and prints the reply', async (t) 
   const payload = '{"session_id":"s","hook_event_name":"PermissionRequest","tool_input":{"command":"echo \'$(id)\'"}}';
   const r = await runHook({ AGENT_WORLDS_HOME: home, TMUX_PANE: '%3' }, payload);
   assert.equal(r.out, '{"hookSpecificOutput":{}}\n');
-  assert.deepEqual(seen[0], { url: '/api/hook', token: 'T'.repeat(64), pane: '%3', agent: 'claude', event: undefined, dir: undefined, evil: undefined, body: payload });
+  assert.deepEqual(seen[0], { url: '/api/hook', token: 'T'.repeat(64), pane: '%3', agent: 'claude', event: undefined, dir: undefined, prompt: undefined, evil: undefined, body: payload });
   const quiet = await runHook({ AGENT_WORLDS_HOME: home, TMUX_PANE: 'bogus; rm -rf /' }, '{"hook_event_name":"Stop"}');
   assert.equal(quiet.out, '');
   assert.equal(seen[1].pane, undefined, 'an invalid TMUX_PANE is not sent');
@@ -81,6 +81,10 @@ test('aw-hook: posts payload with token + pane and prints the reply', async (t) 
   for (const dir of ['rel', '/a\nX-Evil: 1', '/' + 'a'.repeat(4001)]) await runHook({ AGENT_WORLDS_HOME: home, AGENT_WORLDS_DIR: dir }, '{}', ['agy', 'PreToolUse']);
   await runHook({ AGENT_WORLDS_HOME: home, AGENT_WORLDS_DIR: '/r' }, '{}', ['claude']);
   assert.deepEqual(seen.slice(6).map((x) => [x.dir, x.evil]), [[undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+  // Only a Claude with its own prompt on screen is held with no page open: `claude -p` would hang
+  seen.length = 0;
+  for (const [entry, args] of [['cli', []], ['sdk-cli', []], ['cli', ['codex']]] as const) await runHook({ AGENT_WORLDS_HOME: home, CLAUDE_CODE_ENTRYPOINT: entry }, payload, [...args]);
+  assert.deepEqual(seen.map((x) => x.prompt), ['1', undefined, undefined]);
 
 });
 

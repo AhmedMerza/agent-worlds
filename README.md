@@ -716,7 +716,8 @@ flowchart LR
   the browser; the server then returns the decision to Claude. Claude's own prompt is on screen
   in the terminal at the same time, so answering in either place works, whichever comes first.
   `PermissionRequest` hooks get `timeout: 3600` seconds and the server holds each request for up
-  to 3540; if no browser is open, it answers at once and you get the normal terminal prompt.
+  to 3540, whether or not a page is open, so a phone that was asleep can still answer. A `claude -p`
+  run has no prompt of its own: with no page open it is answered at once, not held.
 - **Questions** (`AskUserQuestion`) are answered through the same held `PermissionRequest`
   (`behavior: "allow"` with `updatedInput.answers`), which keeps the terminal question usable too.
 - **Typing** from the browser goes in with `tmux send-keys -l` (literal, never through a shell),
@@ -813,8 +814,9 @@ behind, the banner says why.
   and start `claude` again after adding them. Sessions it cannot place in a world appear under
   **Unsorted**.
 - **A card says "Answer this in the terminal".** That request is no longer held by the server
-  (no browser was open when it arrived, or the hold timed out). Click **Open its terminal** and
-  answer Claude's own prompt.
+  (it waited for more than 59 minutes), or its agent only takes answers in its terminal (Codex, Qwen Code,
+  Kimi Code). Click **Open its terminal** and answer the agent's own prompt; on a touch screen, the keys under
+  the terminal (Esc, Tab, ↑, ↓, Space, Enter) work its menus.
 - **A session stays in the lounge while compacting.** The compacting hooks (`PreCompact`,
   `PostCompact`) are newer than your global hooks block. Sessions started from the app pick them
   up by themselves; if you installed the hooks globally, print the block again and merge it in.

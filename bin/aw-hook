@@ -41,9 +41,12 @@ pane=""
 # A session the server runs itself (no tmux) carries its pty name instead.
 pty=""
 [[ "${AGENT_WORLDS_PTY:-}" =~ ^[A-Za-z0-9_-]{1,100}$ ]] && pty="$AGENT_WORLDS_PTY"
+# "cli" is a Claude with its own prompt on screen; `claude -p` ("sdk-cli") has none and would only hang while held.
+prompt=""
+[ "$agent" = claude ] && [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] && prompt=1
 # Headers come from a process substitution so the token never appears in `ps`.
 out="$(printf '%s' "$payload" | curl -sS --fail --connect-timeout 1 --max-time "$max" \
-  -H @<(printf 'X-AW-Token: %s\nX-AW-Pane: %s\nX-AW-Pty: %s\nX-AW-Agent: %s\nX-AW-Event: %s\nX-AW-Dir: %s\nContent-Type: application/json\n' "$token" "$pane" "$pty" "$agent" "$event" "$dir") \
+  -H @<(printf 'X-AW-Token: %s\nX-AW-Pane: %s\nX-AW-Pty: %s\nX-AW-Agent: %s\nX-AW-Event: %s\nX-AW-Dir: %s\nX-AW-Prompt: %s\nContent-Type: application/json\n' "$token" "$pane" "$pty" "$agent" "$event" "$dir" "$prompt") \
   --data-binary @- "$url/api/hook" 2>/dev/null)" || quit
 [ -n "$out" ] && printf '%s\n' "$out"
 exit 0

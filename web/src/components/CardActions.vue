@@ -93,7 +93,7 @@ const scopes: { scope: Scope; label: (r: string, w: string) => string }[] = [
     <div v-for="q in c.questions" :key="q.question" class="actions">
       <p v-if="c.questions.length > 1" class="why" style="width:100%">{{ q.header ? q.header + ': ' : '' }}{{ q.question }}{{ q.multiSelect ? ' (pick any)' : '' }}</p>
       <button v-for="(o, i) in q.options" :key="o.label" :class="['btn', 'opt', { on: isOn(q, o.label) }]" :disabled="busy[c.requestId]" @click="choose(c.requestId, q, o.label)">
-        <b>{{ i + 1 }}</b>{{ o.label }}<small v-if="o.description" class="why" style="display:block;margin-left:22px">{{ o.description }}</small>
+        <b>{{ i + 1 }}</b>{{ o.label }}<small v-if="o.description" class="why" style="display:block;margin-inline-start:22px">{{ o.description }}</small>
       </button>
     </div>
     <div v-if="c.questions.length > 1 || c.questions[0]?.multiSelect" class="actions">
