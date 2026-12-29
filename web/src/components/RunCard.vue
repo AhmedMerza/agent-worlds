@@ -24,7 +24,8 @@ async function act(f: (id: string) => ReturnType<typeof runNext>) {
 /** Sessions its steps started that are still open: stopping can end them too. */
 const sessions = computed(() => Object.values(state.sessions).filter((s) => [...r.value.steps, ...(r.value.earlier ?? [])].some((st) => isStepOf(st, s))))
 const stopAndEnd = (id: string) => runStop(id, true)
-const open = (id: string | null) => { if (id && state.sessions[id]) select(id) }
+const emit = defineEmits<{ open: [id: string] }>()
+const open = (id: string | null) => { if (id && state.sessions[id]) { select(id); emit('open', id) } }
 /** The last step that handed off, and where the steps leave their files (plan.md, reviews). */
 const last = computed(() => r.value.steps.filter((s) => s.status === 'handed').at(-1) ?? null)
 const files = computed(() => (r.value.dir ? `${r.value.dir}/.aw/run-${r.value.id}` : null))

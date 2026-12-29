@@ -39,7 +39,7 @@ import { Recovery, type RecoverableSession } from './recovery.ts';
 import { Captures, transcribeWith, extractWith, audioExt, saveStream, MAX_AUDIO, type Transcribe, type Extract, type FileIssue } from './captures.ts';
 import { fileIssue as ghGlabFileIssue } from './issues.ts';
 import { composeWith, readItems, type Compose } from './update-message.ts';
-import { Merges, Todos, WorkLog, type Run as UpdatesRun, type Seen } from './updates.ts';
+import { Merges, Todos, Visits, WorkLog, type Run as UpdatesRun, type Seen } from './updates.ts';
 
 /** How long a PermissionRequest is held for the GUI. Must stay below the hook `timeout` (3600 s) printed by `hooks --print`. */
 export const HOLD_MS = 3540_000;
@@ -423,6 +423,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   insights = new Insights(store, cfg.claudeBin, { summarise: opts.summarise, contextLimit: cfg.contextLimit });
   const allRepos = () => cfg.worlds.flatMap((w) => w.repos);
   const work = new WorkLog(join(home, 'work.json'));
+  const visits = new Visits(join(home, 'visits.json'));
   const todos = new Todos(join(home, 'todos.json'), {
     repos: allRepos, onChange: (todo) => broadcast({ type: 'todo', todo }), onRemove: (id) => broadcast({ type: 'todo-removed', id }),
   });
@@ -1380,6 +1381,13 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       // Work whose branch was merged in the period is already told by its pull request.
       const merged = (w: { repo: string; branches: string[] }) => changes.some((c) => w.branches.includes(c.branch) && projects.get(w.repo)?.has(c.project));
       return send(res, 200, { changes, errors, work: work.between(from, to).filter((w) => !merged(w)) });
+    }
+    // A device in use says so now and then; the answer is the last time you were away, and whether a device has said it was seen.
+    if (url.pathname === '/api/visit' && method === 'POST') {
+      const { seen } = await readBody(req);
+      if (seen !== undefined && !Number.isInteger(seen)) return send(res, 400, { error: 'seen must be a time' });
+      const away = visits.visit(seen as number | undefined);
+      return send(res, 200, { away: away && { ...away, work: work.between(away.from, away.to) } });
     }
     if (url.pathname === '/api/updates/picture' && method === 'GET') {
       const pic = await merges.picture(url.searchParams.get('url') ?? '').catch(() => null);

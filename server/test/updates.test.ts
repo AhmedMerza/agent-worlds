@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { startServer } from '../src/server.ts';
 import { parseConfig } from '../src/config.ts';
-import { imageType, Merges, picturesOf, projectOf, Todos, WorkLog, type Change, type Run, type Seen } from '../src/updates.ts';
+import { imageType, Merges, picturesOf, projectOf, Todos, Visits, WorkLog, type Change, type Run, type Seen } from '../src/updates.ts';
 import { composeWith, readItems, type UpdateItem } from '../src/update-message.ts';
 import { ev, tmp } from './fixtures.ts';
 
@@ -191,6 +191,8 @@ test('server: to-dos over HTTP, the work log fed by hooks, both kept over a rest
     assert.equal((await a.call('GET', '/api/updates?from=5&to=1')).status, 400);
     assert.equal((await a.call('GET', '/api/updates/picture?url=http://evil.example/x.png')).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${(a.app.server.address() as { port: number }).port}${period}`)).status, 401);
+    assert.deepEqual((await a.call('POST', '/api/visit', {})).data, { away: null });
+    assert.equal((await a.call('POST', '/api/visit', { seen: 'x' })).status, 400);
     const hooked = await a.call('POST', '/api/hook', { ...ev.prompt, cwd: repo });
     assert.ok(hooked.status < 300, `the hook was taken: ${hooked.status}`);
     assert.deepEqual((await a.call('GET', period)).data.work.map((w: any) => w.title), ['Run touch hello.txt']);
@@ -327,4 +329,29 @@ test('update message: a stop ends the Claude that is writing', async () => {
   setTimeout(() => stop.abort(), 100);
   await assert.rejects(r, /SIGKILL/);
   assert.ok(Date.now() - t0 < 10_000);
+});
+
+test('Visits: away after 6 hours, the same on every device and after a restart, until it was seen', () => {
+  const file = join(tmp(), 'visits.json');
+  let now = T;
+  const boot = () => new Visits(file, () => now);
+  let v = boot();
+  assert.equal(v.visit(), null, 'the first visit ever');
+  now += 6 * HOUR - 1; assert.equal(v.visit(), null);
+  const left = now;
+  now += 6 * HOUR; const away = { from: left, to: now, seen: false };
+  assert.deepEqual(v.visit(), away);
+  now += 60_000; v = boot();
+  assert.deepEqual(v.visit(), away, 'another device, after a restart');
+  assert.deepEqual(v.visit(left), away, 'another time was seen, not this one');
+  now += 8 * HOUR;
+  const longer = { from: left, to: now, seen: false };
+  assert.deepEqual(v.visit(), longer, 'never looked at: it goes on');
+  assert.deepEqual(v.visit(away.to), longer, 'an old page saw only a part');
+  assert.deepEqual(v.visit(longer.to), { ...longer, seen: true });
+  assert.deepEqual(boot().visit(), { ...longer, seen: true }, 'still there to look at again');
+  now += 90 * 24 * HOUR;
+  assert.deepEqual(v.visit(), { from: now - 30 * 24 * HOUR, to: now, seen: false }, 'a month at most');
+  writeFileSync(file, '{"last":');
+  assert.equal(boot().visit(), null, 'a damaged file starts again');
 });

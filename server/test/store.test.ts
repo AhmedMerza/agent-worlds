@@ -851,3 +851,15 @@ test('Codex native approval appears in Needs you until its tmux prompt clears', 
   await store.checkCodexPrompts(async () => prompt);
   assert.equal(view().card.command, 'gh pr view 63', 'a real hook card takes priority over the terminal fallback');
 });
+
+test('stateAt moves only when the state changes, not with every push', async () => {
+  let now = 1000;
+  const { store, view } = setup({ now: () => now });
+  await store.handle(ev.start, '%5');
+  await store.handle(ev.prompt, '%5');
+  assert.equal(view().state, 'working');
+  now = 2000; store.push([...store.sessions.values()][0]);
+  assert.deepEqual([view().stateAt, view().updatedAt], [1000, 2000]);
+  now = 3000; await store.handle(ev.stop, '%5');
+  assert.deepEqual([view().state, view().stateAt], ['done', 3000]);
+});

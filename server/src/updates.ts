@@ -104,6 +104,36 @@ export class WorkLog {
   }
 }
 
+// --- Visits --------------------------------------------------------------------------------------------
+
+export type Away = { from: number; to: number; seen: boolean };
+const AWAY_MS = 6 * HOUR, AWAY_MAX = 30 * 24 * HOUR;
+
+/** When you last used Agent Worlds, on any device, kept over a restart. After 6 hours without a visit you were away. The last time away is kept once seen, to look at again. */
+export class Visits {
+  private file: string;
+  private now: () => number;
+  private last: number | null = null;
+  private away: Away | null = null;
+
+  constructor(file: string, now = Date.now) {
+    this.file = file; this.now = now;
+    const time = (t: unknown) => Number.isInteger(t);
+    const r = load<{ last: number; away: Away | null }>(file, (r) => time(r.last) && (r.away === null || (time(r.away?.from) && time(r.away?.to) && typeof r.away?.seen === 'boolean')))[0];
+    if (r) { this.last = r.last; this.away = r.away; }
+  }
+
+  /** You are here. seen: the end of the away time you have looked at. */
+  visit(seen?: number): Away | null {
+    const now = this.now();
+    if (this.away && seen === this.away.to) this.away = { ...this.away, seen: true };
+    if (this.last !== null && now - this.last >= AWAY_MS) this.away = { from: Math.max(this.away && !this.away.seen ? this.away.from : this.last, now - AWAY_MAX), to: now, seen: false }; // one you never looked at goes on
+    this.last = now;
+    save(this.file, [{ last: this.last, away: this.away }]);
+    return this.away;
+  }
+}
+
 // --- To-dos --------------------------------------------------------------------------------------------
 
 export type Todo = {

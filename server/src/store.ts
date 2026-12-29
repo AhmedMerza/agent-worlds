@@ -97,6 +97,8 @@ export type Session = {
   /** Files you ticked as viewed in Changes: path -> the file's sig when you ticked it. */
   viewed: Record<string, string>;
   startedAt: number; updatedAt: number;
+  /** Since when it is in this state; updatedAt moves for any change, such as another session's conflict. */
+  stateAt?: number;
   // internal, never sent to clients
   pending: Pending[];
   top: string;
@@ -319,8 +321,10 @@ export class Store {
   }
 
   /** Broadcast a changed session, plus any other session whose conflicts changed with it. */
+  private pushedState = new WeakMap<Session, State>();
   push(s: Session) {
     s.updatedAt = this.now();
+    if (this.pushedState.get(s) !== s.state) { this.pushedState.set(s, s.state); s.stateAt = s.updatedAt; }
     if (s.catchupAt && !s.catchupStale && s.catchupSig !== this.sigOf(s)) s.catchupStale = true;
     const changed = new Set<Session>([s]);
     const all = [...this.sessions.values()];

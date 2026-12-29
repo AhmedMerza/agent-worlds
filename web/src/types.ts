@@ -85,6 +85,8 @@ export interface Session {
   viewed?: Record<string, string>
   startedAt: number
   updatedAt: number
+  /** Since when it is in this state; absent from older servers. */
+  stateAt?: number
   /** Set only on the drawn stand-in for a Claude running in a plain terminal (never sent by the server). */
   ghost?: Unmanaged
 }
@@ -114,6 +116,8 @@ export interface Todo {
 export interface Change { url: string; project: string; number: number; title: string; branch: string; mergedAt: number; pictures: { alt: string; url: string }[] }
 /** A session's work that no merge tells about: the hours (since 1970) it worked in. */
 export interface Work { id: string; repo: string; title: string; branches: string[]; hours: number[] }
+/** POST /api/visit: the last time without a visit on any device (6 h or more), and whether you have looked at it. */
+export interface Away { from: number; to: number; seen: boolean; work: Work[] }
 /** GET /api/updates. errors: the sites that could not be asked. */
 export interface Updates { changes: Change[]; errors: { host: string; error: string }[]; work: Work[] }
 
