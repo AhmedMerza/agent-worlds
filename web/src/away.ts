@@ -22,7 +22,7 @@ export function awayRows(sessions: Session[], away: Away, asked: ReadonlySet<str
   const then = (t: number) => t >= away.from && t < away.to
   // Some agents ask in their terminal only, without a card.
   const waiting = [...queue(sessions), ...sessions.filter((s) => s.state === 'waiting' && !s.card)]
-  const before = waiting.filter((s) => at(s) < away.from), asks = waiting.filter((s) => then(at(s))), listed = new Set(waiting)
+  const before = waiting.filter((s) => at(s) < away.from), asks = waiting.filter((s) => then(at(s)) || (asked.has(s.id) && at(s) >= away.to)), listed = new Set(waiting)
   const worked = new Map(away.work.map((w) => [w.id, w])), open = new Set(sessions.map((s) => s.id))
   /** Not the hour you left in: that may have been before you left. */
   const after = (w: Work | undefined) => !!w?.hours.some((h) => h * HOUR >= away.from && h * HOUR < away.to)

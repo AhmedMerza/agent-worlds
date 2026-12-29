@@ -221,7 +221,7 @@ watch(() => awayNew.value?.to, async (to) => {
   if (!awayNews.value) awaySeen() // nothing happened
   else if (!dialogOpen() && !ui.captureOpen && !document.querySelector('.ph-dim, .viewer') && Date.now() - used > 60_000) ui.awayOpen = true
 })
-watch(awayNews, (on) => { if (!on && awayList.value) awaySeen(false) }) // all of it is dealt with; without a list a longer time away has just replaced it
+watch(awayNews, (on) => { if (!on && awayList.value) awaySeen(Date.now() - lastInput < 60_000) }) // all of it is dealt with; without a list a longer time away has just replaced it
 const onHere = () => {
   if (document.hidden || !state.loaded) return
   if (awayNew.value && Date.now() - here > 10 * 60_000) void freshSessions() // the phone slept with the line at the top

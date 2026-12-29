@@ -57,6 +57,7 @@ describe('awayRows', () => {
     expect(awayRows(list, away).rows).toEqual([])
     expect(awayRows(list, away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'working' }])
     expect(awayRows([{ ...list[0], state: 'done', card: done('x') } as Session], away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'done' }])
+    expect(awayRows([{ ...list[0], state: 'waiting', waitingSince: TO + 2 } as Session], away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'ask' }])
   })
   it('tells only runs held since you left; older ones are no news', () => {
     const run = (id: string, o: Partial<Run>) => ({ id, status: 'waiting', startedAt: 0, ...o } as Run)

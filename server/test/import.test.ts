@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, symlinkSync, utimesSync, chmodSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { connect } from 'node:net';
 import WebSocket from 'ws';
 import { history, codexHistory, codexSession, inRepo, scanClaude, scanAgents, projectDirName, findTranscript, newestTranscript } from '../src/history.ts';
 import { startServer, spawnTmuxPty } from '../src/server.ts';
@@ -495,7 +496,12 @@ test('a page that connects while the server still starts gets the running sessio
     deps: { repoInfo: async (cwd: string) => { await sleep(300); return { repo: cwd, branch: 'main', worktree: false, top: cwd }; }, branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-repo-a-1' },
   });
   await app.listen();
-  const ws = new WebSocket(`ws://127.0.0.1:${(app.server.address() as { port: number }).port}/ws`, { headers: { 'x-aw-token': 'i'.repeat(64) } });
+  const { port } = app.server.address() as { port: number };
+  // One that is lost while it waits must not end the server.
+  const lost = connect(port, '127.0.0.1');
+  lost.write(`GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nx-aw-token: ${'i'.repeat(64)}\r\n\r\n`);
+  setTimeout(() => lost.resetAndDestroy(), 80);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { 'x-aw-token': 'i'.repeat(64) } });
   try {
     const first = await new Promise<any>((ok, fail) => { ws.once('message', (d) => ok(JSON.parse(String(d)))); ws.once('error', fail); });
     assert.equal(first.type, 'snapshot');

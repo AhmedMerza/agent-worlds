@@ -1543,6 +1543,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   };
 
   const onUpgrade = async (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+    socket.on('error', () => socket.destroy()); // Node takes its own listener away here: one lost connection would end the server
     const url = new URL(req.url ?? '/', 'http://x');
     const reject = (code: number, text: string) => { socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`); };
     if (!hostOk(req) && !(await lateFunnel(req))) return reject(421, 'Misdirected Request');
@@ -1550,7 +1551,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
     if (!authed(req)) return reject(401, 'Unauthorized');
     if (url.pathname === '/ws') {
       // Just started: without the sessions still running, a page would say that nothing is there.
-      if (firstScan) { await Promise.race([firstScan, new Promise((ok) => setTimeout(ok, 5_000).unref())]); if (!authed(req)) return reject(401, 'Unauthorized'); }
+      if (firstScan) { await Promise.race([firstScan, new Promise((ok) => setTimeout(ok, 5_000).unref())]); if (closing) return void socket.destroy(); if (!authed(req)) return reject(401, 'Unauthorized'); }
       return wss.handleUpgrade(req, socket, head, (ws) => {
         track(ws); ownSocket(req, ws);
         flushViews(); // a view still waiting is older than the snapshot: it must not arrive after it
