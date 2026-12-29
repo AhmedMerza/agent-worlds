@@ -1,4 +1,4 @@
-import type { Away, Session, Work } from './types'
+import type { Away, Run, Session, Work } from './types'
 import { baseName, chatPreview, nameOf, nowText, queue } from './logic'
 import { dayStart } from './updates'
 
@@ -14,9 +14,9 @@ const HOUR = 3600_000
 /**
  * What each session did while you were away, what went wrong and what needs your answer first. Only from what is already known:
  * its catch-up when one was written since, else its request or last message.
- * A worker is its lead's work, unless it asks you something itself.
+ * A worker is its lead's work, unless it asks you something itself. asked: did so, and stays listed after your answer.
  */
-export function awayRows(sessions: Session[], away: Away): AwayList {
+export function awayRows(sessions: Session[], away: Away, asked: ReadonlySet<string> = new Set()): AwayList {
   /** updatedAt moves for other reasons too, so it only stands in on an older server. */
   const at = (s: Session) => s.waitingSince ?? s.stateAt ?? s.updatedAt
   const then = (t: number) => t >= away.from && t < away.to
@@ -35,14 +35,20 @@ export function awayRows(sessions: Session[], away: Away): AwayList {
       files: files.length + (s.changes?.more ?? 0), added: files.reduce((n, f) => n + (f.added ?? 0), 0), deleted: files.reduce((n, f) => n + (f.deleted ?? 0), 0),
     }
   }
-  const rest = sessions.filter((s) => !s.parent && !listed.has(s)).flatMap((s): AwayRow[] => {
+  const rest = sessions.filter((s) => (!s.parent || asked.has(s.id)) && !listed.has(s)).flatMap((s): AwayRow[] => {
     if ((s.state === 'working' || s.state === 'starting') && s.startedAt < away.to) return [line(s, 'working')]
-    if (s.state === 'done' && (then(at(s)) || (at(s) >= away.to && worked.has(s.id)))) return [line(s, 'done')]
-    return after(worked.get(s.id)) ? [line(s, 'other')] : []
+    if (s.state === 'done' && (then(at(s)) || (at(s) >= away.to && worked.has(s.id)) || asked.has(s.id))) return [line(s, 'done')]
+    return after(worked.get(s.id)) || asked.has(s.id) ? [line(s, 'other')] : []
   })
   const ended = away.work.filter((w) => !open.has(w.id) && after(w)).map((w): AwayRow => ({ key: w.id, id: null, group: 'other', state: 'idle', title: w.title, text: '', repo: baseName(w.repo), at: null, files: 0, added: 0, deleted: 0 }))
   const rows = [...asks.map((s) => line(s, s.state === 'error' ? 'failed' : 'ask')), ...rest.sort((a, b) => b.at! - a.at!), ...ended]
   return { rows: ORDER.flatMap((g) => rows.filter((r) => r.group === g)), before: before.length }
+}
+
+/** Runs held for you in that time, and how many were before it. */
+export function awayRuns(runs: Run[], away: Away): { rows: Run[]; before: number } {
+  const at = (r: Run) => r.heldAt ?? r.startedAt
+  return { rows: runs.filter((r) => at(r) >= away.from && at(r) < away.to), before: runs.filter((r) => at(r) < away.from).length }
 }
 
 /** "1 stopped with an error", "4 wait for your answer", "3 finished", each with its part of the page. Sessions that only go on are no news. */

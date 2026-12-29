@@ -251,20 +251,25 @@ export const awayNew = computed(() => (away.value && !away.value.seen ? away.val
 let visited = 0, visits = 0, missed = false
 /** The end of the away time you have looked at, until the server knows. */
 let owed: number | undefined
+/** The same for the one whose page was open. */
+let shown: number | undefined
+/** What asked you something in that time: still listed after your answer, also a worker. */
+export const awayAsked = reactive(new Set<string>())
 /** Says you are here, at most once in `every` ms. The server puts all your devices together. */
 export async function visit(every = 0): Promise<void> {
   if (Date.now() - visited < every) return
   visited = Date.now()
   const n = ++visits, seen = owed
-  const r = await api<{ away: Away | null }>('POST', '/api/visit', seen === undefined ? {} : { seen })
+  const r = await api<{ away: Away | null }>('POST', '/api/visit', { seen, shown })
   if (n === visits) missed = !r.ok
   if (!r.ok) return
   if (owed === seen) owed = undefined
   const a = r.data.away
   if (n === visits) away.value = a && a.to === owed ? { ...a, seen: true } : a // else a later one knows more
 }
-/** Seen at once here, and on your other devices when they are next used. */
-export function awaySeen(): void { const a = awayNew.value; if (a) { owed = a.to; away.value = { ...a, seen: true }; void visit() } }
+/** Seen at once here, and on your other devices when they are next used. here: false when nobody may be at this page; the server hears it with your next visit. */
+export function awaySeen(here = true): void { const a = awayNew.value; if (a) { owed = a.to; away.value = { ...a, seen: true }; if (here) void visit() } }
+export function awayShown(): void { const a = awayNew.value; if (a && shown !== a.to) { shown = a.to; void visit() } }
 export const writeUpdate = (lang: 'en' | 'ar', items: { group: keyof UpdateMessage; project: string; title: string }[], signal?: AbortSignal) => api<{ message: UpdateMessage }>('POST', '/api/updates/message', { lang, items }, signal)
 export const pictureSrc = (url: string) => `/api/updates/picture?url=${encodeURIComponent(url)}`
 export const addTodo = (t: { title: string; note?: string; repo?: string | null }) => api<{ todo: Todo }>('POST', '/api/todos', t)

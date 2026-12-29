@@ -33,6 +33,8 @@ export type Run = {
   /** waiting: a checkpoint, or a step that ended without a handoff, needs you. */
   status: 'running' | 'waiting' | 'done' | 'stopped' | 'failed';
   note: string | null; startedAt: number;
+  /** Since when it waits for you or has failed. */
+  heldAt?: number;
   /** The session that started the run with aw_spawn: every step's session is on its team. */
   parent?: string | null;
 };

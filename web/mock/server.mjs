@@ -549,7 +549,7 @@ const server = http.createServer(async (req, res) => {
     sessions.set(sid, s); upsert(s)
     // Like the server: a step marked "Pause after" waits for you, any other goes straight on.
     const hold = b.steps[0].checkpoint || b.steps.length === 1
-    const run = { id, task: b.task, worldId: b.worldId, repo: b.repo, dir: b.repo, current: hold ? 0 : 1, status: hold ? (b.steps.length === 1 ? 'done' : 'waiting') : 'running', note: hold && b.steps.length > 1 ? 'The first step is done. Read what it wrote, then start the next.' : null, startedAt: Date.now(),
+    const run = { id, task: b.task, worldId: b.worldId, repo: b.repo, dir: b.repo, current: hold ? 0 : 1, status: hold ? (b.steps.length === 1 ? 'done' : 'waiting') : 'running', note: hold && b.steps.length > 1 ? 'The first step is done. Read what it wrote, then start the next.' : null, startedAt: Date.now(), heldAt: hold ? Date.now() : undefined,
       steps: b.steps.map((st, i) => ({ ...st, status: i === 0 ? 'handed' : i === 1 && !hold ? 'running' : 'pending', sessionId: i === 0 ? sid : null, summary: i === 0 ? 'Wrote the plan to plan.md: three changes, in cli.py and its test.' : null })) }
     runs.set(id, run); broadcast({ type: 'run', run })
     return json(201, { run })

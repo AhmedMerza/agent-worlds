@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { Away, Updates } from '../types'
-import { fetchUpdates, openChat, runsNeedingYou, sessionList, state } from '../store'
+import { awayAsked, awayShown, fetchUpdates, openChat, runsNeedingYou, sessionList, state } from '../store'
 import { ageText, durationText } from '../logic'
-import { AWAY_HEADS, awayParts, awayRows, leftText, type AwayGroup, type AwayRow } from '../away'
+import { AWAY_HEADS, awayParts, awayRows, awayRuns, leftText, type AwayGroup, type AwayRow } from '../away'
 import { doneTodos } from '../updates'
 import { enterRow, leaveRow, openOverlay, reduced } from '../motion'
 import DoneList from './DoneList.vue'
@@ -12,7 +12,7 @@ import RunCard from './RunCard.vue'
 /** What each session did while nobody was here, what needs your answer first. It opens by itself when you come back. */
 const props = defineProps<{ away: Away }>()
 const emit = defineEmits<{ close: []; leave: []; chats: []; updates: [] }>()
-const list = computed(() => awayRows(sessionList.value, props.away))
+const list = computed(() => awayRows(sessionList.value, props.away, awayAsked))
 /** What needs you, and what is only good to know. */
 const parts = computed(() => [groups.value.filter((g) => g.id === 'ask' || g.id === 'failed'), groups.value.filter((g) => g.id !== 'ask' && g.id !== 'failed')])
 const groups = computed(() => (Object.keys(AWAY_HEADS) as AwayGroup[]).map((id) => ({ id, name: AWAY_HEADS[id], rows: list.value.rows.filter((r) => r.group === id) })).filter((g) => g.rows.length))
@@ -21,7 +21,8 @@ const FEW = 5
 const all = ref(new Set<AwayGroup>())
 const shown = (g: { id: AwayGroup; rows: AwayRow[] }) => (g.id === 'working' || g.id === 'other') && !all.value.has(g.id) ? g.rows.slice(0, FEW) : g.rows
 const toggle = (g: AwayGroup) => { if (!all.value.delete(g)) all.value.add(g) }
-const runs = computed(() => runsNeedingYou.value)
+const held = computed(() => awayRuns(runsNeedingYou.value, props.away)), runs = computed(() => held.value.rows)
+const before = computed(() => list.value.before + held.value.before)
 const calm = computed(() => !parts.value[0].length && !runs.value.length)
 
 const when = computed(() => `${durationText(props.away.to - props.away.from)}, since ${leftText(props.away.from, state.now)}`)
@@ -42,12 +43,15 @@ async function ask() {
   if (r.ok) data.value = r.data; else failed.value = r.error
 }
 const ticked = computed(() => doneTodos(Object.values(state.todos), props.away, data.value?.changes ?? []))
+/** Not before every site has answered: a part of the count would be wrong. */
+const merged = computed(() => (data.value && !data.value.errors.length ? data.value.changes.length + ticked.value.length : 0))
 
 const root = ref<HTMLElement | null>(null)
 const closeBtn = ref<HTMLButtonElement | null>(null)
 const opener = document.activeElement as HTMLElement | null
 let motion: ReturnType<typeof openOverlay> = null
 onMounted(() => {
+  awayShown()
   motion = openOverlay(root.value!, root.value!, opener?.tagName === 'BUTTON' ? opener : null, matchMedia('(max-width: 899px)').matches, true)
   closeBtn.value?.focus({ preventScroll: true })
   void ask()
@@ -64,8 +68,8 @@ onUnmounted(() => { left = true; motion?.revert(); opener?.focus?.({ preventScro
     </header>
     <div class="up-body away-body" :class="{ calm }">
       <div class="away-sum" data-enter>
-        <p><template v-if="calm">Nothing new waits for you.{{ list.rows.length ? ' ' : '' }}</template><template v-for="(p, i) in awayParts(list.rows, runs.length)" :key="p.id">{{ i ? ', ' : '' }}<button class="linkbtn" @click="jump(p.id)">{{ p.text }}</button></template></p>
-        <p v-if="list.before" class="up-none">{{ list.before }} {{ list.before === 1 ? 'session was' : 'sessions were' }} already waiting for you before you left. <button class="linkbtn" @click="emit('chats')">See {{ list.before === 1 ? 'it' : 'them' }} in Chats</button></p>
+        <p><template v-if="calm">Nothing new waits for you.{{ list.rows.length ? ' ' : '' }}</template><template v-for="(p, i) in awayParts(list.rows, runs.length)" :key="p.id">{{ i ? ', ' : '' }}<button class="linkbtn" @click="jump(p.id)">{{ p.text }}</button></template><template v-if="merged">{{ list.rows.length || runs.length ? ', ' : ' ' }}<button class="linkbtn" @click="jump('merged')">{{ merged }} {{ ticked.length ? 'merged or ticked off' : 'merged' }}</button></template></p>
+        <p v-if="before" class="up-none">{{ before }} {{ before === 1 ? 'was' : 'were' }} already waiting for you before you left. <button class="linkbtn" @click="emit('chats')">See {{ before === 1 ? 'it' : 'them' }} in Chats</button></p>
       </div>
       <div v-for="(part, n) in parts" v-show="n || !calm" :key="n" class="away-col">
         <section v-if="!n && runs.length" data-enter>
@@ -88,7 +92,7 @@ onUnmounted(() => { left = true; motion?.revert(); opener?.focus?.({ preventScro
       </div>
       <div class="away-col">
         <section aria-labelledby="away-merged" data-enter>
-          <h3 id="away-merged">{{ ticked.length ? 'Merged and ticked off' : 'Merged' }} <b v-if="data && !data.errors.length">{{ data.changes.length + ticked.length }}</b></h3>
+          <h3 id="away-merged">{{ ticked.length ? 'Merged and ticked off' : 'Merged' }} <b v-if="data && !data.errors.length">{{ merged }}</b></h3>
           <DoneList :period="away" :data="data" :loading="asking" :asked-at="askedAt" :error="failed" :todos="ticked" :others="[]" @retry="ask" />
         </section>
         <div class="away-foot"><button class="btn" @click="emit('updates')">Open Updates</button></div>

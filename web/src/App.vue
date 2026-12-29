@@ -24,11 +24,11 @@ import RecentDialog from './components/RecentDialog.vue'
 import CaptureDialog from './components/CaptureDialog.vue'
 import { waitingCount } from './captures'
 import { openTodos } from './updates'
-import { awayRows, awayText } from './away'
+import { awayRows, awayRuns, awayText } from './away'
 import type { Todo } from './types'
 import { leaveOverlay, pop, reduced, slideIn } from './motion'
 import { prefs, toggleMute, toggleNotifications, notifySupported } from './notify'
-import { away, awayNew, awaySeen, freshSessions, runsNeedingYou, visit, openChat, openSession, state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
+import { away, awayAsked, awayNew, awaySeen, freshSessions, runsNeedingYou, visit, openChat, openSession, state, groups, worldOf, screenSessions, needsYou, sessionList, connect, startClock, select, selectNext, selected, showToast, termFocusTick, chatTick, clampSplit, requestCatchup, phone, type PhoneView, ui, updateNow, focusTerminal, resumeAll, dismissRecovery } from './store'
 import { routeKey, isTypingTarget, isControlTarget, defaultWorld, nameOf, needSplit } from './logic'
 
 const help = ref(false)
@@ -207,27 +207,35 @@ const dialogOpen = () => help.value || newTaskWorld.value !== null || ui.recentO
 /** The away time these sessions are new enough for. */
 const awayReady = ref(0)
 const awayList = computed(() => (awayNew.value && awayNew.value.to === awayReady.value ? awayRows(sessionList.value, awayNew.value) : null))
-const awayNews = computed(() => !!awayList.value && awayList.value.rows.length + runsNeedingYou.value.length > 0)
+const awayHeld = computed(() => (awayNew.value ? awayRuns(runsNeedingYou.value, awayNew.value).rows.length : 0))
+const awayNews = computed(() => !!awayList.value && awayList.value.rows.length + awayHeld.value > 0)
+watch(awayList, (l) => l?.rows.forEach((r) => { if (r.id && (r.group === 'ask' || r.group === 'failed')) awayAsked.add(r.id) }))
 /** The click that brings you back is not yet use; a key is, as it goes on into what you type. */
-let used = 0, lastInput = Date.now()
+let used = 0, lastInput = Date.now(), here = Date.now()
 watch(() => awayNew.value?.to, async (to) => {
   if (!to) return
+  awayAsked.clear()
   await freshSessions()
   if (awayNew.value?.to !== to) return
   awayReady.value = to
   if (!awayNews.value) awaySeen() // nothing happened
-  else if (!dialogOpen() && !ui.captureOpen && Date.now() - used > 60_000) ui.awayOpen = true
+  else if (!dialogOpen() && !ui.captureOpen && !document.querySelector('.ph-dim, .viewer') && Date.now() - used > 60_000) ui.awayOpen = true
 })
-watch(awayNews, (on) => { if (!on && awayList.value) awaySeen() }) // you dealt with all of it; without a list a longer time away has just replaced it
-const onHere = () => { if (!document.hidden && state.loaded) void visit() }
+watch(awayNews, (on) => { if (!on && awayList.value) awaySeen(false) }) // all of it is dealt with; without a list a longer time away has just replaced it
+const onHere = () => {
+  if (document.hidden || !state.loaded) return
+  if (awayNew.value && Date.now() - here > 10 * 60_000) void freshSessions() // the phone slept with the line at the top
+  here = Date.now()
+  void visit()
+}
 const onUse = (e: Event) => {
   const t = Date.now()
   if (e.type === 'keydown' || t - lastInput < 3600_000) used = t
-  lastInput = t
+  lastInput = here = t
   if (state.loaded) void visit(5 * 60_000)
 }
 watch(() => state.loaded, onHere)
-function closeAway() { ui.awayOpen = false; awaySeen() }
+function closeAway() { ui.awayOpen = false; if (awayNew.value) showToast('You can open it again from Updates for a day.'); awaySeen() }
 function closeDialogs() { if (ui.awayOpen) closeAway(); help.value = false; newTaskWorld.value = null; ui.worldsOpen = false; ui.recentOpen = false; ui.phoneOpen = false; ui.devicesOpen = false; ui.jobsOpen = false; ui.updatesOpen = false; ui.putSession = null; ui.moveSession = null; ui.changes = null }
 // Phone: a window is a page there, so it gets a history entry and Back closes it.
 const capture = ref<InstanceType<typeof CaptureDialog> | null>(null)
@@ -344,9 +352,9 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHere)
       <p v-if="recoverReasons.length" class="err">Could not resume: {{ recoverReasons.join('; ') }}. <b>Dismiss reminder</b> keeps the conversation in Recent sessions.</p>
     </div>
     <div v-if="awayList && awayNews && !ui.awayOpen" class="banner away" role="status">
-      <span><b>While you were away:</b> {{ awayText(awayList.rows, runsNeedingYou.length) }}.</span>
+      <span><b>While you were away:</b> {{ awayText(awayList.rows, awayHeld) }}.</span>
       <button class="btn" @click="ui.awayOpen = true">Show</button>
-      <button class="btn" @click="awaySeen">Dismiss</button>
+      <button class="btn" @click="closeAway">Dismiss</button>
     </div>
     <p v-if="!state.loaded" class="loading">Waiting for the server…</p>
     <nav v-if="!phone && state.loaded" class="views" aria-label="Show">

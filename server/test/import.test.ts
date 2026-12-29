@@ -485,6 +485,24 @@ test('server restart: a worker that finished before it is retired, and its unrea
   } finally { await app.close(); }
 });
 
+test('a page that connects while the server still starts gets the running sessions in its first message', async () => {
+  const root = tmp(), repo = join(root, 'repo-a');
+  mkdirSync(repo);
+  const { dir, b } = projects(root, repo);
+  const proc = fakeProc(root, [{ pid: 312, argv: ['claude', '--resume', b], env: { AGENT_WORLDS_HOME: root, TMUX_PANE: '%32' }, cwd: repo }]);
+  const app = startServer({ ...parseConfig({ worlds: [{ id: 'web', name: 'Web', repos: [repo] }], claudeProjectsDir: dir }), port: 0 }, 'i'.repeat(64), {
+    home: root, procRoot: proc,
+    deps: { repoInfo: async (cwd: string) => { await sleep(300); return { repo: cwd, branch: 'main', worktree: false, top: cwd }; }, branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-repo-a-1' },
+  });
+  await app.listen();
+  const ws = new WebSocket(`ws://127.0.0.1:${(app.server.address() as { port: number }).port}/ws`, { headers: { 'x-aw-token': 'i'.repeat(64) } });
+  try {
+    const first = await new Promise<any>((ok, fail) => { ws.once('message', (d) => ok(JSON.parse(String(d)))); ws.once('error', fail); });
+    assert.equal(first.type, 'snapshot');
+    assert.deepEqual(first.sessions.map((s: any) => s.id), [b]);
+  } finally { ws.close(); await app.close(); }
+});
+
 test('midTurn: an unanswered prompt or tool result, or a running tool call, is mid-turn; an answer or Esc is not', () => {
   const u = (content: unknown, extra = {}) => ({ type: 'user', ...extra, message: { role: 'user', content } });
   const a = (content: unknown) => ({ type: 'assistant', message: { role: 'assistant', content } });

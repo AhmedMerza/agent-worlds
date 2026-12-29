@@ -281,7 +281,7 @@ starts on Sunday), last week, or dates you pick, at most a year.
 **While you were away** opens by itself the first time you use Agent Worlds after 6 hours or more without it, on any of
 your devices. It has a line for each session: what stopped with an error first, then what waits for your answer, what
 finished, what still works or worked and ended, and what was merged. Press a line to open the session's chat; the rest stays in a line at the top until you close it. A worker counts
-as its lead's work, unless it asks you something itself. Closing it anywhere marks it as seen on every device; for a day you can open it again from **Updates**. When you
+as its lead's work, unless it asks you something itself. Runs that already waited before you left do not count as news. Closing it anywhere marks it as seen on every device; for a day you can open it again from **Updates**. When you
 are in the middle of something it is one line at the top, and when nothing happened it does not show. The time you were
 last here is in `visits.json` in the config folder. No Claude use.
 

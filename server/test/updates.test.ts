@@ -193,6 +193,7 @@ test('server: to-dos over HTTP, the work log fed by hooks, both kept over a rest
     assert.equal((await fetch(`http://127.0.0.1:${(a.app.server.address() as { port: number }).port}${period}`)).status, 401);
     assert.deepEqual((await a.call('POST', '/api/visit', {})).data, { away: null });
     assert.equal((await a.call('POST', '/api/visit', { seen: 'x' })).status, 400);
+    assert.equal((await a.call('POST', '/api/visit', { shown: 1.5 })).status, 400);
     const hooked = await a.call('POST', '/api/hook', { ...ev.prompt, cwd: repo });
     assert.ok(hooked.status < 300, `the hook was taken: ${hooked.status}`);
     assert.deepEqual((await a.call('GET', period)).data.work.map((w: any) => w.title), ['Run touch hello.txt']);
@@ -350,6 +351,12 @@ test('Visits: away after 6 hours, the same on every device and after a restart, 
   assert.deepEqual(v.visit(away.to), longer, 'an old page saw only a part');
   assert.deepEqual(v.visit(longer.to), { ...longer, seen: true });
   assert.deepEqual(boot().visit(), { ...longer, seen: true }, 'still there to look at again');
+  now += 7 * HOUR; const next = v.visit()!;
+  v.visit(undefined, next.to);
+  now += 60_000; v.visit();
+  now += 7 * HOUR;
+  assert.deepEqual(v.visit(), { from: now - 7 * HOUR, to: now, seen: false }, 'its page was open: the time you were here since is not away');
+  v.visit(now);
   now += 90 * 24 * HOUR;
   assert.deepEqual(v.visit(), { from: now - 30 * 24 * HOUR, to: now, seen: false }, 'a month at most');
   writeFileSync(file, '{"last":');

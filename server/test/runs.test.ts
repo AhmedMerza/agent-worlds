@@ -111,7 +111,7 @@ test('a code review that says CHANGES sends the work back to Build, at most twic
   assert.match(await step('cb-review-4', 'still no header'), /user checks your work/);
   assert.equal(launched.length, n, 'no third round');
   const held = await run();
-  assert.equal(held.status, 'waiting'); assert.match(held.note, /still asks for changes after 2 rounds/);
+  assert.equal(held.status, 'waiting'); assert.ok(Date.now() - held.heldAt < 60_000, 'says since when it waits'); assert.match(held.note, /still asks for changes after 2 rounds/);
   assert.equal((await post(`/api/runs/${id}/next`)).body.run.status, 'done', 'you can go on anyway');
   assert.equal((await post(`/api/runs/${id}/stop`, { endSessions: true })).status, 200);
   assert.deepEqual(panes.filter((p) => !ended.includes(p)), [], 'earlier rounds\' sessions end too');

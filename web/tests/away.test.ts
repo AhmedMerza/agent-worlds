@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { awayRows, awayText, leftText } from '../src/away'
-import type { Session } from '../src/types'
+import { awayRows, awayRuns, awayText, leftText } from '../src/away'
+import type { Run, Session } from '../src/types'
 
 const HOUR = 3600_000, FROM = 1000 * HOUR + 20 * 60_000, TO = FROM + 9 * HOUR
 const work = (id: string, hours: number[]) => ({ id, repo: '/r/shop', title: `Work ${id}`, branches: [], hours })
@@ -51,6 +51,17 @@ describe('awayRows', () => {
   })
   it('lists a session that asks in its terminal only', () => {
     expect(rows([s('t', { state: 'waiting', waitingSince: FROM + HOUR })]).rows[0]).toMatchObject({ group: 'ask', text: 'Asks you something in its terminal' })
+  })
+  it('keeps a worker you answered', () => {
+    const list = [s('w', { parent: 'lead', state: 'working', now: 'Going on', stateAt: TO + 1 })], away = { from: FROM, to: TO, seen: false, work: [] }
+    expect(awayRows(list, away).rows).toEqual([])
+    expect(awayRows(list, away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'working' }])
+    expect(awayRows([{ ...list[0], state: 'done', card: done('x') } as Session], away, new Set(['w'])).rows).toMatchObject([{ key: 'w', group: 'done' }])
+  })
+  it('tells only runs held since you left; older ones are no news', () => {
+    const run = (id: string, o: Partial<Run>) => ({ id, status: 'waiting', startedAt: 0, ...o } as Run)
+    const r = awayRuns([run('old', { heldAt: FROM - 1 }), run('new', { heldAt: FROM + 1 }), run('later', { heldAt: TO }), run('olderServer', {})], { from: FROM, to: TO, seen: false, work: [] })
+    expect([r.rows.map((x) => x.id), r.before]).toEqual([['new'], 2])
   })
   it('names the day you left', () => {
     const now = new Date(2026, 11, 28, 8).getTime()
