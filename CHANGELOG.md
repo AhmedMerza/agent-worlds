@@ -5,7 +5,7 @@
 Newest first. Dates are commit dates.
 
 ## 2026-12-29
-- **Claude's choices can be picked on your phone, however late you open it.** A question or permission that arrived while no page was open, as when the phone was locked, could only be answered in the terminal. Its buttons now work for 59 minutes, and Claude's own prompt stays usable meanwhile.
+- **Claude's choices can be picked on your phone, however late you open it.** A question or permission that arrived while no page was open, as when the phone was locked, could only be answered in the terminal. Its buttons now work for 59 minutes, and Claude's own prompt stays usable meanwhile. A helper agent's request that arrives with no page open is still answered in the terminal.
 - **Keys under the terminal on a touch screen:** Esc, Tab, ↑, ↓, Space and Enter, which a phone's keyboard lacks, to pick from the menus of Codex and other agents.
 
 ## 2026-12-28

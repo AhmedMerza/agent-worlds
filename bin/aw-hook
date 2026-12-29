@@ -41,7 +41,7 @@ pane=""
 # A session the server runs itself (no tmux) carries its pty name instead.
 pty=""
 [[ "${AGENT_WORLDS_PTY:-}" =~ ^[A-Za-z0-9_-]{1,100}$ ]] && pty="$AGENT_WORLDS_PTY"
-# "cli" is a Claude with its own prompt on screen; `claude -p` ("sdk-cli") has none and would only hang while held.
+# "cli" is a Claude in a terminal, which shows its own prompt while held; `claude -p` ("sdk-cli") has none and would only hang while held.
 prompt=""
 [ "$agent" = claude ] && [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] && prompt=1
 # Headers come from a process substitution so the token never appears in `ps`.

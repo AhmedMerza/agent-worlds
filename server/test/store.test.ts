@@ -131,6 +131,14 @@ test('a question asked while no page is open is still answered from one opened l
   assert.equal(view().card, null);
 });
 
+test("a helper's request is not held with no page open: its prompt shows only once the hook returns", async () => {
+  const { store, view } = setup({ clients: false, holdMs: 200 });
+  const t0 = Date.now();
+  assert.equal(await store.handle({ ...ev.permBash, agent_id: 'helper-1' }, null, undefined, null, 'claude', true), '{}');
+  assert.ok(Date.now() - t0 < 150, 'answered at once');
+  assert.equal(view().card.live, false);
+});
+
 test('hold timeout answers "{}" and leaves a terminal-only card', async () => {
   const { store, view } = setup({ clients: true, holdMs: 20 });
   const t0 = Date.now();

@@ -716,8 +716,9 @@ flowchart LR
   the browser; the server then returns the decision to Claude. Claude's own prompt is on screen
   in the terminal at the same time, so answering in either place works, whichever comes first.
   `PermissionRequest` hooks get `timeout: 3600` seconds and the server holds each request for up
-  to 3540, whether or not a page is open, so a phone that was asleep can still answer. A `claude -p`
-  run has no prompt of its own: with no page open it is answered at once, not held.
+  to 3540, whether or not a page is open, so a phone that was asleep can still answer. Two kinds
+  are held only while a page is open, and otherwise answered at once: a `claude -p` run, which has no prompt of
+  its own, and a helper agent's request, whose prompt Claude shows only after the hook returns.
 - **Questions** (`AskUserQuestion`) are answered through the same held `PermissionRequest`
   (`behavior: "allow"` with `updatedInput.answers`), which keeps the terminal question usable too.
 - **Typing** from the browser goes in with `tmux send-keys -l` (literal, never through a shell),
