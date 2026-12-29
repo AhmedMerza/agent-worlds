@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, symlinkSync, utimesSync, chmodSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { connect } from 'node:net';
 import WebSocket from 'ws';
 import { history, codexHistory, codexSession, inRepo, scanClaude, scanAgents, projectDirName, findTranscript, newestTranscript } from '../src/history.ts';
 import { startServer, spawnTmuxPty } from '../src/server.ts';
@@ -483,6 +484,29 @@ test('server restart: a worker that finished before it is retired, and its unrea
     const unread = JSON.parse(readFileSync(join(root, 'mailbox.json'), 'utf8')).filter((m: any) => m.to === LEAD);
     assert.equal(unread.length, 1, 'the result already waiting is not sent twice');
   } finally { await app.close(); }
+});
+
+test('a page that connects while the server still starts gets the running sessions in its first message', async () => {
+  const root = tmp(), repo = join(root, 'repo-a');
+  mkdirSync(repo);
+  const { dir, b } = projects(root, repo);
+  const proc = fakeProc(root, [{ pid: 312, argv: ['claude', '--resume', b], env: { AGENT_WORLDS_HOME: root, TMUX_PANE: '%32' }, cwd: repo }]);
+  const app = startServer({ ...parseConfig({ worlds: [{ id: 'web', name: 'Web', repos: [repo] }], claudeProjectsDir: dir }), port: 0 }, 'i'.repeat(64), {
+    home: root, procRoot: proc,
+    deps: { repoInfo: async (cwd: string) => { await sleep(300); return { repo: cwd, branch: 'main', worktree: false, top: cwd }; }, branchOf: async () => 'main', tmuxSessionOf: async () => 'aw-repo-a-1' },
+  });
+  await app.listen();
+  const { port } = app.server.address() as { port: number };
+  // One that is lost while it waits must not end the server.
+  const lost = connect(port, '127.0.0.1');
+  lost.write(`GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nx-aw-token: ${'i'.repeat(64)}\r\n\r\n`);
+  setTimeout(() => lost.resetAndDestroy(), 80);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { 'x-aw-token': 'i'.repeat(64) } });
+  try {
+    const first = await new Promise<any>((ok, fail) => { ws.once('message', (d) => ok(JSON.parse(String(d)))); ws.once('error', fail); });
+    assert.equal(first.type, 'snapshot');
+    assert.deepEqual(first.sessions.map((s: any) => s.id), [b]);
+  } finally { ws.close(); await app.close(); }
 });
 
 test('midTurn: an unanswered prompt or tool result, or a running tool call, is mid-turn; an answer or Esc is not', () => {

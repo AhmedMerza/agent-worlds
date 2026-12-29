@@ -1,6 +1,6 @@
 import { reactive, computed, ref, watch, markRaw } from 'vue'
 import { heardText } from './captures'
-import type { ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, UpdateMessage, Updates } from './types'
+import type { Away, ServerMessage, Session, World, RoomGroup, Run, StepKind, FsListing, PhoneInfo, DevicesInfo, JobsInfo, Turn, Unmanaged, HistorySession, PermissionMode, RecoverableSession, AgentId, Changes, Capture, Command, Todo, UpdateMessage, Updates } from './types'
 import { moveRepoPatches } from './fsbrowser'
 import { alertNeedsYou } from './notify'
 import { errorText, ghostId, ghostSession, resumeOutcome, type ResumeResult, type TeamRole, teamRolesOf, groupSessions, queue, screenOrder, nextNeedingYou, startsNeedingYou, isStepOf, cardKey, stepTags } from './logic'
@@ -245,6 +245,31 @@ export const retryCapture = (id: string) => api<{ capture: Capture }>('POST', `$
 export const deleteCapture = (id: string) => api<unknown>('DELETE', cap(id))
 export const captureTranscript = (id: string) => api<{ transcript: string | null }>('GET', `${cap(id)}/transcript`)
 export const fetchUpdates = (from: number, to: number) => api<Updates>('GET', `/api/updates?from=${from}&to=${to}`)
+/** The last time you were away, and the same while you have not looked at it yet. */
+export const away = ref<Away | null>(null)
+export const awayNew = computed(() => (away.value && !away.value.seen ? away.value : null))
+let visited = 0, visits = 0, missed = false
+/** The end of the away time you have looked at, until the server knows. */
+let owed: number | undefined
+/** The same for the one whose page was open. */
+let shown: number | undefined
+/** What was listed for that time: it stays, whatever it does next. */
+export const awayListed = reactive(new Set<string>())
+/** Says you are here, at most once in `every` ms. The server puts all your devices together. */
+export async function visit(every = 0): Promise<void> {
+  if (Date.now() - visited < every) return
+  visited = Date.now()
+  const n = ++visits, seen = owed
+  const r = await api<{ away: Away | null }>('POST', '/api/visit', { seen, shown })
+  if (n === visits) missed = !r.ok
+  if (!r.ok) return
+  if (owed === seen) owed = undefined
+  const a = r.data.away
+  if (n === visits) away.value = a && a.to === owed ? { ...a, seen: true } : a // else a later one knows more
+}
+/** Seen at once here, and on your other devices when they are next used. here: false when nobody may be at this page; the server hears it with your next visit. */
+export function awaySeen(here = true): void { const a = awayNew.value; if (a) { owed = a.to; away.value = { ...a, seen: true }; if (here) void visit() } }
+export function awayShown(): void { const a = awayNew.value; if (a && shown !== a.to) { shown = a.to; void visit() } }
 export const writeUpdate = (lang: 'en' | 'ar', items: { group: keyof UpdateMessage; project: string; title: string }[], signal?: AbortSignal) => api<{ message: UpdateMessage }>('POST', '/api/updates/message', { lang, items }, signal)
 export const pictureSrc = (url: string) => `/api/updates/picture?url=${encodeURIComponent(url)}`
 export const addTodo = (t: { title: string; note?: string; repo?: string | null }) => api<{ todo: Todo }>('POST', '/api/todos', t)
@@ -471,6 +496,17 @@ export async function updateNow(force = false): Promise<string | null> {
 let timer: ReturnType<typeof setTimeout> | undefined
 export const backoffMs = (n: number): number => Math.min(15000, 500 * 2 ** n)
 
+let snapshotAt = 0
+const waiters: (() => void)[] = []
+/** Sessions as they are now. After a phone slept, its connection can be dead while the page still shows the old ones. */
+export function freshSessions(): Promise<void> {
+  if (Date.now() - snapshotAt < 10_000) return Promise.resolve()
+  if (ws) { ws.onclose = ws.onmessage = ws.onerror = null; ws.close() }
+  clearTimeout(timer)
+  connect()
+  return new Promise((done) => { waiters.push(done) })
+}
+
 export function connect(): void {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   ws = new WebSocket(`${proto}://${location.host}/ws`)
@@ -481,6 +517,11 @@ export function connect(): void {
     const waiting = state.pending
     const heard = m.type === 'capture' && !ui.captureOpen ? heardText(state.captures[m.capture.id], m.capture) : null
     const a = applyMessage(state, m)
+    if (m.type === 'snapshot') {
+      snapshotAt = Date.now()
+      for (const f of waiters.splice(0)) f()
+      if (missed && !document.hidden) void visit() // the server could not be reached when you came back
+    }
     if (heard) showToast(heard)
     // On a phone showing it opens it over the page, so only when you asked for it; an open chat follows its terminal by itself.
     if (arrived(state, waiting, m) && (waiting!.asked || !phone.value)) showFollowed(state.selectedId!)
@@ -550,7 +591,7 @@ export const ui = reactive({ ...savedViews(), worldsOpen: false, setupRepo: null
   /** Phone: which view of the open session shows. */
   phoneView: 'chat' as PhoneView,
   /** Full height layout: the floating Needs you and details panel. */
-  needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false, jobsOpen: false, updatesOpen: false,
+  needsOpen: false, putSession: null as string | null, recentOpen: false, captureOpen: false, recentRepo: null as string | null, phoneOpen: false, devicesOpen: false, jobsOpen: false, updatesOpen: false, awayOpen: false,
   /** The session whose Changes view is open. */
   changes: null as string | null, moveSession: null as string | null,
   /** A character being dragged to another room: where the pointer is, and the world under it. */

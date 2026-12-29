@@ -342,12 +342,20 @@ const setCapture = (c) => { captures.set(c.id, c); broadcast({ type: 'capture', 
 const setTodo = (t) => { todos.set(t.id, t); broadcast({ type: 'todo', todo: t }) }
 let nextTodo = 0, nextIssue = 41
 const listItem = (i) => { const id = `v${++nextTodo}`; setTodo({ id, title: i.title, note: i.body, repo: i.repo, createdAt: now(), doneAt: null }); return { ...i, status: 'listed', todoId: id } }
+let awayAt
 const readBody = (req) => new Promise((res) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => { try { res(JSON.parse(d || '{}')) } catch { res({}) } }) })
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)) }
   if (req.method === 'GET' && url.pathname === '/api/state') return json(200, { worlds, sessions: [...sessions.values()], recoverable, unmanaged })
+  // MOCK_AWAY=<hours>: you come back after that long; kept once seen.
+  if (req.method === 'POST' && url.pathname === '/api/visit') {
+    const b = await readBody(req), hour = Math.floor(now() / 36e5)
+    if (process.env.MOCK_AWAY && awayAt === undefined) awayAt = { from: now() - process.env.MOCK_AWAY * 36e5, to: now(), seen: false }
+    if (b.seen && b.seen === awayAt?.to) awayAt.seen = true
+    return json(200, { away: awayAt ? { ...awayAt, work: process.env.MOCK_EMPTY ? [] : [{ id: 'w1', repo: '/work/repo-c', title: 'look into the slow start', branches: [], hours: [hour - 1] }, { id: 'w2', repo: '/work/a-project-with-a-rather-long-name', title: 'راجع تقرير المبيعات وأضف مقارنة مع الشهر الماضي لكل فرع', branches: [], hours: [hour - 2] }] } : null })
+  }
   if (req.method === 'GET' && url.pathname === '/api/updates') {
     const from = Number(url.searchParams.get('from')), to = Number(url.searchParams.get('to')), hour = Math.floor(now() / 36e5)
     const all = [...mrs(61, 'shop/orders-api', 100), ...mrs(24, 'shop/a-project-with-a-rather-long-name-for-a-phone', 300, 26 * 60 * MIN), ...mrs(3, 'me/tools', 10)]
@@ -541,7 +549,7 @@ const server = http.createServer(async (req, res) => {
     sessions.set(sid, s); upsert(s)
     // Like the server: a step marked "Pause after" waits for you, any other goes straight on.
     const hold = b.steps[0].checkpoint || b.steps.length === 1
-    const run = { id, task: b.task, worldId: b.worldId, repo: b.repo, dir: b.repo, current: hold ? 0 : 1, status: hold ? (b.steps.length === 1 ? 'done' : 'waiting') : 'running', note: hold && b.steps.length > 1 ? 'The first step is done. Read what it wrote, then start the next.' : null, startedAt: Date.now(),
+    const run = { id, task: b.task, worldId: b.worldId, repo: b.repo, dir: b.repo, current: hold ? 0 : 1, status: hold ? (b.steps.length === 1 ? 'done' : 'waiting') : 'running', note: hold && b.steps.length > 1 ? 'The first step is done. Read what it wrote, then start the next.' : null, startedAt: Date.now(), heldAt: hold ? Date.now() : undefined,
       steps: b.steps.map((st, i) => ({ ...st, status: i === 0 ? 'handed' : i === 1 && !hold ? 'running' : 'pending', sessionId: i === 0 ? sid : null, summary: i === 0 ? 'Wrote the plan to plan.md: three changes, in cli.py and its test.' : null })) }
     runs.set(id, run); broadcast({ type: 'run', run })
     return json(201, { run })

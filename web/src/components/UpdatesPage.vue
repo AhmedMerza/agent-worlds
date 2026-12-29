@@ -8,10 +8,11 @@ const known = keep<Record<string, Answer>>({})
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Session, Todo } from '../types'
-import { fetchUpdates, needsYou, openChat, openSession, sessionList, state, ui } from '../store'
+import { away, fetchUpdates, needsYou, openChat, openSession, sessionList, state, ui } from '../store'
 import { ageText, chatPreview, fmtWait, nameOf, nowText, since, stateLabel, waitMinutes } from '../logic'
 import { dateValue, dayStart, doneTodos, openTodos, otherWork, periodOf, periodText, type PeriodId } from '../updates'
 import { enterRow, leaveOverlay, leaveRow, openOverlay } from '../motion'
+import { leftText } from '../away'
 import DoneList from './DoneList.vue'
 import TodoList from './TodoList.vue'
 import PeriodPicker from './PeriodPicker.vue'
@@ -20,7 +21,7 @@ import { picksOf } from '../updateMessage'
 
 /** What was done in a period, what runs or is stuck now, and what is next. Wide: side by side. Narrow: one at a time. */
 const props = defineProps<{ at?: View }>()
-const emit = defineEmits<{ close: []; start: [todo: Todo]; chats: [] }>()
+const emit = defineEmits<{ away: []; close: []; start: [todo: Todo]; chats: [] }>()
 const picked = ref<PeriodId>('today')
 const first = ref(dateValue(dayStart(Date.now(), -6))), last = ref(dateValue(Date.now()))
 /** The day stays the one you started on while you prepare an update: at midnight the text you are writing must not go away. */
@@ -123,6 +124,7 @@ onUnmounted(() => { asked++; clearInterval(timer); motion?.revert(); (opener as 
         <h3 id="up-done-h"><span class="up-h">Done <b v-if="doneCount !== null">{{ doneCount }}</b></span><span v-if="period" class="up-when">{{ periodText(period) }}</span></h3>
         <PeriodPicker v-model:picked="picked" v-model:first="first" v-model:last="last" :valid="!!period" />
         <button class="btn up-prepare" :disabled="!lastPeriod" @click="preparing = true">Prepare update<span>A short message for your boss or team</span></button>
+        <button v-if="away && state.now - away.to < 86_400_000" class="btn up-prepare" @click="emit('away')">While you were away<span>Since {{ leftText(away.from, state.now) }}</span></button>
         <DoneList v-if="period" :key="key" :period="period" :data="data" :loading="loading" :asked-at="askedAt" :error="error" :todos="ticked" :others="others" @retry="load" />
       </section>
 

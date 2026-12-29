@@ -39,7 +39,7 @@ import { Recovery, type RecoverableSession } from './recovery.ts';
 import { Captures, transcribeWith, extractWith, audioExt, saveStream, MAX_AUDIO, type Transcribe, type Extract, type FileIssue } from './captures.ts';
 import { fileIssue as ghGlabFileIssue } from './issues.ts';
 import { composeWith, readItems, type Compose } from './update-message.ts';
-import { Merges, Todos, WorkLog, type Run as UpdatesRun, type Seen } from './updates.ts';
+import { Merges, Todos, Visits, WorkLog, type Run as UpdatesRun, type Seen } from './updates.ts';
 
 /** How long a PermissionRequest is held for the GUI. Must stay below the hook `timeout` (3600 s) printed by `hooks --print`. */
 export const HOLD_MS = 3540_000;
@@ -260,6 +260,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   const codexHome = opts.homes?.codex ?? process.env.CODEX_HOME ?? join(homedir(), '.codex');
   const codexSessions = resolve(codexHome, 'sessions') + sep;
   const runsFile = join(home, 'runs.json');
+  const isHeld = (r: Run) => r.status === 'waiting' || r.status === 'failed';
   const runs = new Map<string, Run>(loadRuns(runsFile).map((r) => [r.id, r]));
   // The server stopped between starting a step and its session being made: nothing will ever link it
   for (const r of runs.values()) {
@@ -268,7 +269,8 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       st.status = 'pending'; r.status = 'waiting'; r.note = `Agent Worlds restarted while step ${r.current + 1} was starting: start it again, or stop the run.`;
     } else if (r.status === 'running' && st.status === 'handed') {
       r.status = 'waiting'; r.note = `Agent Worlds restarted while step ${r.current + 1} was handing off: go on to the next step, or stop the run.`;
-    }
+    } else continue;
+    r.heldAt = Date.now(); saveRuns(runsFile, runs, r.heldAt);
   }
   /**
    * Sessions that reached /mcp: only they have the mailbox tools (a plain `claude` reporting through global hooks has not).
@@ -423,6 +425,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   insights = new Insights(store, cfg.claudeBin, { summarise: opts.summarise, contextLimit: cfg.contextLimit });
   const allRepos = () => cfg.worlds.flatMap((w) => w.repos);
   const work = new WorkLog(join(home, 'work.json'));
+  const visits = new Visits(join(home, 'visits.json'));
   const todos = new Todos(join(home, 'todos.json'), {
     repos: allRepos, onChange: (todo) => broadcast({ type: 'todo', todo }), onRemove: (id) => broadcast({ type: 'todo-removed', id }),
   });
@@ -588,7 +591,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   }
   // One scan at a time: a second call (the 10 s timer, a test's own scan) waits for the run in flight
   // instead of racing its adoptions and reading half-created sessions.
-  let scanning: Promise<void> | null = null;
+  let scanning: Promise<void> | null = null, firstScan: Promise<void> | null = null;
   function scan(): Promise<void> {
     return (scanning ??= scanNow().finally(() => { scanning = null; }));
   }
@@ -1381,6 +1384,13 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       const merged = (w: { repo: string; branches: string[] }) => changes.some((c) => w.branches.includes(c.branch) && projects.get(w.repo)?.has(c.project));
       return send(res, 200, { changes, errors, work: work.between(from, to).filter((w) => !merged(w)) });
     }
+    // A device in use says so now and then; the answer is the last time you were away, and whether a device has said it was seen.
+    if (url.pathname === '/api/visit' && method === 'POST') {
+      const { seen, shown } = await readBody(req);
+      if ([seen, shown].some((t) => t !== undefined && !Number.isInteger(t))) return send(res, 400, { error: 'seen and shown must be times' });
+      const away = visits.visit(seen as number | undefined, shown as number | undefined);
+      return send(res, 200, { away: away && { ...away, work: work.between(away.from, away.to) } });
+    }
     if (url.pathname === '/api/updates/picture' && method === 'GET') {
       const pic = await merges.picture(url.searchParams.get('url') ?? '').catch(() => null);
       if (!pic) return send(res, 404, { error: 'that picture could not be loaded' });
@@ -1533,12 +1543,15 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   };
 
   const onUpgrade = async (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+    socket.on('error', () => socket.destroy()); // Node takes its own listener away here: one lost connection would end the server
     const url = new URL(req.url ?? '/', 'http://x');
     const reject = (code: number, text: string) => { socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`); };
     if (!hostOk(req) && !(await lateFunnel(req))) return reject(421, 'Misdirected Request');
     if (!originOk(req)) return reject(403, 'Forbidden');
     if (!authed(req)) return reject(401, 'Unauthorized');
     if (url.pathname === '/ws') {
+      // Just started: without the sessions still running, a page would say that nothing is there.
+      if (firstScan) { await Promise.race([firstScan, new Promise((ok) => setTimeout(ok, 5_000).unref())]); if (closing) return void socket.destroy(); if (!authed(req)) return reject(401, 'Unauthorized'); }
       return wss.handleUpgrade(req, socket, head, (ws) => {
         track(ws); ownSocket(req, ws);
         flushViews(); // a view still waiting is older than the snapshot: it must not arrive after it
@@ -1919,7 +1932,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
   function retryCompletedChildren(parent: string) {
     for (const completed of completedWorkers.values()) if (completed.session.parent === parent) void retireCompletedWorker(completed.session, completed.result);
   }
-  const pushRun = (r: Run) => { saveRuns(runsFile, runs, Date.now()); broadcast({ type: 'run', run: r }); };
+  const pushRun = (r: Run) => { r.heldAt = isHeld(r) ? r.heldAt ?? Date.now() : undefined; saveRuns(runsFile, runs, Date.now()); broadcast({ type: 'run', run: r }); };
   /** Runs with a handoff or a step start in flight: a second "next" or handoff meanwhile would skip a step. */
   const moving = new Set<string>();
   async function moveOn(r: Run, f: () => Promise<void>) {
@@ -2145,7 +2158,7 @@ export function startServer(cfg: Config, token: string, opts: Opts = {}) {
       interrupts = setInterval(() => { void refreshSetups(); void store.checkInterrupts(); void store.checkCodexPrompts(sys.capturePane); store.checkBusy(); void deliverMail(); }, 2_000);
       interrupts.unref();
       const rescan = () => scan().catch((e) => console.error('[agent-worlds] process scan failed', e));
-      void rescan();
+      firstScan = rescan().finally(() => { firstScan = null; });
       scanner = setInterval(rescan, 10_000);
       scanner.unref();
       heartbeat = setInterval(() => {

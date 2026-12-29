@@ -128,6 +128,8 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
 .hdr-btn:hover{color:var(--ink);border-color:var(--muted)}
 .banner{background:var(--err);color:var(--dark-ink);font-weight:700;padding:8px 14px;border-radius:6px;font-size:14px}
 .banner.update{background:var(--panel);color:var(--ink);border:1px solid var(--ok);display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.banner.away{background:var(--panel);color:var(--ink);border:1px solid var(--line);font-weight:400;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.banner.away .btn{min-height:44px}
 .banner.recovery{background:var(--panel);color:var(--ink);border:1px solid var(--wait);display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .banner.recovery .err{flex-basis:100%;margin:0;font-weight:400;color:var(--err);overflow-wrap:anywhere}
 .banner.update .err{flex-basis:100%;margin:0;white-space:pre-wrap;font:12px var(--f-mono);color:var(--err);max-height:200px;overflow:auto}
@@ -1283,3 +1285,20 @@ button.job-card[aria-pressed="true"]{border-color:var(--work);box-shadow:inset 0
   .pu-message > .pu-shots{max-width:none}
 }
 @media (prefers-reduced-motion:reduce){.pu :is(.btn,button){transition:none}}
+/* While you were away: one line for each session. */
+.away-body{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:22px 28px}
+.away-col{display:flex;flex-direction:column;gap:22px;min-width:0;width:100%;max-width:860px;margin-inline:auto}
+.away-body h3{margin-bottom:8px}
+.away-when{font-size:14px;color:var(--muted)}
+.away-row{display:flex;gap:12px;padding:11px 14px;background:var(--panel);border-radius:10px}
+.away-row .up-main > b{font-weight:700}
+.away-row .dot{margin-top:7px}
+.away-plus{color:var(--ok)}.away-minus{color:var(--err)}
+.away-foot{display:flex;flex-wrap:wrap;gap:8px}
+.away-sum{grid-column:1/-1;width:100%;max-width:860px;margin-inline:auto;display:flex;flex-direction:column;gap:4px;font-size:16px;line-height:1.45}
+.away-sum p{margin:0}
+.away-sum .linkbtn{font-size:inherit;color:var(--ink);text-underline-offset:3px;padding:11px 2px;margin:-11px -2px;text-align:start}
+.away-body h3{scroll-margin-top:12px}
+@media (max-width:599px){.away-when{order:1;flex-basis:100%}}
+@media (min-width:1000px){.away-body{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto 1fr;padding-inline:20px}.away-col,.away-sum{max-width:none}.away-body:not(.calm) .away-col:nth-child(2){grid-row:2/span 2}.away-body.calm{grid-template-rows:auto}}
+@media (min-width:1700px){.away-body:not(.calm){grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto}.away-body:not(.calm) .away-col:nth-child(2){grid-row:auto}}

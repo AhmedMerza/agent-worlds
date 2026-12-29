@@ -278,6 +278,13 @@ starts on Sunday), last week, or dates you pick, at most a year.
   that have a share list, over https), **Copy text**, **Email** or **WhatsApp**. The last two carry text only. Agent
   Worlds sends nothing by itself.
 
+**While you were away** opens by itself the first time you use Agent Worlds after 6 hours or more without it, on any of
+your devices. It has a line for each session: what stopped with an error first, then what waits for your answer, what
+finished, what still works or worked and ended, and what was merged. Press a line to open the session's chat; the rest stays in a line at the top until you close it. A worker counts
+as its lead's work, unless it asks you something itself. Runs that already waited before you left do not count as news. Closing it anywhere marks it as seen on every device; for a day you can open it again from **Updates**. When you
+are in the middle of something it is one line at the top, and when nothing happened it does not show. The time you were
+last here is in `visits.json` in the config folder. No Claude use.
+
 Merges come from `gh` and `glab`, for the sites your worlds' repos are on, so both need to be signed in (`gh auth
 login`, `glab auth login`). Only work merged under your own account shows. The to-dos are in `todos.json` and the
 hours sessions worked in `work.json`, both in the config folder; what is older than a year is removed. A file that
