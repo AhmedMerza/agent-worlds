@@ -137,6 +137,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
 .term-body{height:300px;padding:6px 0 6px 8px;min-width:0;overflow:hidden}
 .term-body .xterm{height:100%}
 .term-keys{flex:none;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:var(--panel)}
+.term-keys p{grid-column:1/-1;margin:0;text-align:center;font-size:14px;color:var(--ink)}
 .term-keys button{font:inherit;font-size:14px;min-height:44px;padding:0;color:var(--ink);background:var(--panel-2);border:1px solid var(--line);border-radius:8px;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .term-keys button:active:not(:disabled){background:var(--line)}
 .term-keys button:disabled{opacity:.5}

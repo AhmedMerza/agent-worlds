@@ -228,11 +228,12 @@ watch(termFocusTick, async () => {
     </div>
     <div v-if="termQuestion && hasTmux && !historyOpen" class="term-q">
       <QuestionOptions :card="termQuestion" show-question />
-      <p class="why">{{ termQuestion.questions.every(q => q.options.length) ? touch ? 'Pick it in the terminal with the keys under it.' : 'Type the number in the terminal below.' : 'Answer in the terminal below.' }}</p>
+      <p class="why">{{ termQuestion.questions.every(q => q.options.length) ? touch ? 'Pick it in the terminal below.' : 'Type the number in the terminal below.' : 'Answer in the terminal below.' }}</p>
     </div>
     <div v-show="hasTmux && !historyOpen" ref="host" class="term-body" />
     <!-- Pressing one keeps the focus where it is, so the phone's keyboard neither opens nor closes. -->
     <div v-if="touch && hasTmux && !historyOpen" class="term-keys" role="group" aria-label="Terminal keys" @mousedown.prevent>
+      <p v-if="s?.card && !cardLive(s.card)">↑ ↓ to choose, then Enter to confirm</p>
       <button v-for="[label, name, seq] in KEYS" :key="name" :aria-label="name" :disabled="link !== 'live'" @click="press(seq)">{{ label }}</button>
     </div>
   </section>

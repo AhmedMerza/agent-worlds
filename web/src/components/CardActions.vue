@@ -61,7 +61,7 @@ const scopes: { scope: Scope; label: (r: string, w: string) => string }[] = [
     <p v-if="c.risky" class="why risky">Careful: this {{ c.risky }}.</p>
     <code class="cmd">{{ permissionDetail(c) }}</code>
     <div v-if="!cardLive(c)" class="actions">
-      <p class="why" style="width:100%">Answer this in the terminal.</p>
+      <p class="why" style="width:100%">Only {{ agentName(s) }}'s own terminal can take this answer. Opening it does not answer yet.</p>
       <button class="btn primary" @click="select(s.id); focusTerm()">Open its terminal</button>
     </div>
     <template v-else>

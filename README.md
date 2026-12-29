@@ -813,7 +813,7 @@ behind, the banner says why.
   ([above](#sessions-you-start-by-hand)); Claude Code reads its hooks when it starts, so quit
   and start `claude` again after adding them. Sessions it cannot place in a world appear under
   **Unsorted**.
-- **A card says "Answer this in the terminal".** That request is no longer held by the server
+- **A card can only be answered in the terminal.** That request is no longer held by the server
   (it waited for more than 59 minutes), or its agent only takes answers in its terminal (Codex, Qwen Code,
   Kimi Code). Click **Open its terminal** and answer the agent's own prompt; on a touch screen, the keys under
   the terminal (Esc, Tab, ↑, ↓, Space, Enter) work its menus.
