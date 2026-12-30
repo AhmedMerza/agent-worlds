@@ -4,6 +4,9 @@
 
 Newest first. Dates are commit dates.
 
+## 2026-12-30
+- **Take a photo straight into a chat from your phone.** A camera button beside the paperclip opens the camera, and the photo is attached to your message. The paperclip still picks photos and videos you already have, which on Android is all it offered.
+
 ## 2026-12-29
 - **Claude's choices can be picked on your phone, however late you open it.** A question or permission that arrived while no page was open, as when the phone was locked, could only be answered in the terminal. Its buttons now work for 59 minutes, and Claude's own prompt stays usable meanwhile.
 - **A helper agent's permission request shows in Claude's terminal at once.** While a page was open, the terminal stayed silent until you answered on the page. These requests are now answered in the terminal; the card says so and opens it.
