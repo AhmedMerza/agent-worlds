@@ -454,7 +454,7 @@ pre.diff{max-height:320px;overflow:auto}
 .chat-input .btn,.chat-input textarea{min-height:44px}
 .chat-files{list-style:none;margin:0;padding:0;flex:1 0 100%;display:flex;gap:8px;overflow-x:auto;position:relative}
 /* two tools and Send on a narrow phone: the hint stays on one line */
-@media (max-width:400px){.chat-input{gap:4px;padding-inline:6px}.chat-input textarea:enabled::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media (max-width:400px){.chat-input{column-gap:4px;padding-inline:6px}.chat-input textarea:enabled::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .chat-wait{flex:1 0 100%;margin:0;font-size:13px;color:var(--muted)}
 .chat-file{flex:none;display:flex;align-items:stretch;max-width:min(300px,100%);background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 /* Phone: two files fit side by side, so you see everything you are about to send. */
